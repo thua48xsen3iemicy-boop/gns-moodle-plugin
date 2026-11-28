@@ -138,7 +138,7 @@ export const problemsOf = (list, nodes, str) => {
 };
 
 /**
- * The steps of an answer of a neural network: {"setup": [...]} or a bare list, also inside a ```json block.
+ * The steps of an answer of a neural network: {"setup": [...]} or a bare list, also inside a fenced json block.
  *
  * @param {string} raw answer
  * @return {Array<Object>}

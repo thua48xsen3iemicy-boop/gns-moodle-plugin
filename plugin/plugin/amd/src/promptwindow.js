@@ -44,7 +44,7 @@ export const copyText = async area => {
 };
 
 /**
- * The value of an answer: the JSON of the whole text, or of its first ```json block.
+ * The value of an answer: the JSON of the whole text, or of its first fenced json block (three backticks).
  *
  * @param {string} raw answer as pasted
  * @return {*} parsed JSON
