@@ -45,6 +45,22 @@ final class lab_definition_test extends \basic_testcase {
         $this->assertArrayNotHasKey('uplink', $plain->topology->nodes[0]);
     }
 
+    public function test_node_takes_the_card_of_its_image(): void {
+        $def = lab_definition::from_json(json_encode(['nodes' => [
+            ['name' => 'R1', 'image' => 'mikrotik-chr7', 'x' => 0, 'y' => 0],
+            ['name' => 'SW1', 'image' => 'cisco-iou-l2', 'x' => 100, 'y' => 0],
+        ], 'links' => []]), 'Card');
+        $card = json_decode(json_encode(['id' => 'mikrotik-chr7', 'kind' => 'qemu', 'ports_per_adapter' => 1,
+            'credentials' => [['username' => 'admin', 'password' => '', 'note' => ['ru' => 'новый пароль']]],
+            'about' => ['ru' => 'RouterOS', 'en' => 'RouterOS']]));
+        $plain = (object) ['id' => 'cisco-iou-l2', 'kind' => 'iou', 'ports_per_adapter' => 4];
+        $nodes = lab_definition::to_topology($def, [$card, $plain])->topology->nodes;
+        $this->assertSame('admin', $nodes[0]['credentials'][0]->username);
+        $this->assertSame('RouterOS', $nodes[0]['about']->en);
+        $this->assertArrayNotHasKey('credentials', $nodes[1]);
+        $this->assertArrayNotHasKey('about', $nodes[1]);
+    }
+
     public function test_keeps_random_interface_names_only_when_ticked(): void {
         $raw = ['nodes' => [['name' => 'PC1', 'image' => 'debian12', 'x' => 0, 'y' => 0, 'random_ifnames' => true],
             ['name' => 'PC2', 'image' => 'debian12', 'x' => 100, 'y' => 0, 'random_ifnames' => false]], 'links' => []];

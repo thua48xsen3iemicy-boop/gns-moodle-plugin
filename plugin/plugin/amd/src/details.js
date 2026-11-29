@@ -97,6 +97,29 @@ export class Details {
         return `<div class="fact-banner${status.state === 'stale' || status.state === 'error' || f?.err ? ' warn' : ''}"><p>${esc(text)}</p>`
             + (time ? `<p class="seenline">${esc(this.strings.ui_seen_at.replace('{$a}', time))} (${esc(seen.command)})</p><p>${esc(this.strings.ui_seen_note)}</p>` : '') + '</div>';
     }
+    /**
+     * The card of the image of a node (manager CONTRACTS §2.6): its default accounts and a word about its system.
+     * A node still to be uncovered (fog) keeps its secret.
+     *
+     * @param {object|null} n node of the model
+     * @returns {string} markup, '' when the image tells nothing
+     */
+    imageCard(n) {
+        if (!n || n.state === 'hidden' || n.state === 'silhouette') return '';
+        const st = this.strings;
+        let out = '';
+        if (n.credentials?.length) {
+            out += `<h3>${esc(st.ui_card_login)}</h3><table class="card-login"><thead><tr><th scope="col">${esc(st.ui_card_username)}</th><th scope="col">${esc(st.ui_card_password)}</th></tr></thead><tbody>`
+                + n.credentials.map(c => `<tr><td>${esc(c.username)}</td><td>${c.password ? esc(c.password) : `<i>${esc(st.ui_card_nopassword)}</i>`}</td></tr>`
+                    + (c.note ? `<tr class="card-login-note"><td colspan="2">${esc(c.note)}</td></tr>` : '')).join('')
+                + `</tbody></table><p class="card-note">${esc(st.ui_card_login_note)}</p>`;
+        }
+        if (n.about) {
+            out += `<h3>${esc(st.ui_card_about)}</h3><div class="card-about">${n.about.split(/\n+/).map(line => line.trim()).filter(Boolean)
+                .map(line => `<p>${esc(line)}</p>`).join('')}</div>`;
+        }
+        return out;
+    }
     render() {
         if (!this.sel || !this.stage.model) { this.hideCard(); return; }
         const data = objectData(this.stage, this.sel, this.layer, this.panel);
@@ -119,6 +142,7 @@ export class Details {
             + (data.device?.consoleType && data.device.consoleType !== 'none' ? `<h3>${esc(this.strings.ui_console)}</h3><div class="object-links"><button type="button" data-act="console">${esc(this.strings.ui_open_console)}</button>`
                 + inspections.map(item => `<button type="button" data-inspect="${esc(item.id)}"${canInspect ? '' : ' disabled'} title="${esc(this.t('inspect_note'))}">${esc(item.cmd)}</button>`).join('') + '</div>'
                 + (inspections.length ? `<p>${esc(this.t('inspect_note'))}</p>` : '') : '')
+            + this.imageCard(data.device)
             + `<p class="card-foot">${esc(data.foot || '')}</p></div>`;
         const key = `${this.sel.kind}:${this.sel.id}:${this.layer}:${this.panel}`, same = this.shape?.key === key;
         // A poll of the facts redraws the same card: nothing changed, nothing to do; otherwise keep the scroll and the focus.

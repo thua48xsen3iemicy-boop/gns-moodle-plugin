@@ -101,6 +101,7 @@ const UI_KEYS = [
     'ui_chip_touch', 'ui_chip_mouse', 'ui_hint_touch', 'ui_hint_mouse', 'ui_link_aria', 'ui_filter_on', 'ui_port_unlinked',
     'ui_l1_unknown',
     'ui_console', 'ui_new', 'ui_link', 'ui_status_nodata', 'ui_open_console', 'ui_console_of', 'ui_close',
+    'ui_card_login', 'ui_card_username', 'ui_card_password', 'ui_card_nopassword', 'ui_card_login_note', 'ui_card_about',
     'ui_snippets', 'ui_snippets_for', 'ui_snippet_run', 'ui_snippet_type', 'ui_snip_filter', 'ui_snip_none', 'ui_snip_insert',
     'ui_snip_pin', 'ui_snip_unpin', 'ui_snip_hint_run', 'ui_snip_hint_type', 'ui_snip_keys', 'ui_snip_ios_prep',
     'ui_snip_nopins', 'ui_bar_hide', 'ui_bar_show', 'ui_font', 'ui_font_smaller', 'ui_font_larger', 'ui_font_reset',
@@ -517,6 +518,9 @@ class LabPage {
         // The live topology has no properties: the disk image that tells a MikroTik node is in the reference only, and
         // the manager names the guest only for images of its catalog. Without it the node would get the Cisco snippets.
         const guests = new Map(((ref && ref.nodes) || []).filter(n => n && guestOf(n)).map(n => [n.name, guestOf(n)]));
+        // So is the card of the image (default accounts, a word about its system): the slot does not know the catalog.
+        const cards = new Map(((ref && ref.nodes) || []).filter(n => n && (n.credentials || n.about))
+            .map(n => [n.name, {credentials: n.credentials, about: n.about}]));
         // Node states come from the live data of the session, not from the saved project.
         ((doc.topology && doc.topology.nodes) || []).forEach(n => {
             delete n.status;
@@ -525,6 +529,8 @@ class LabPage {
             delete n.extra_lines;
             delete n.icon;
             delete n.uplink;
+            delete n.credentials;
+            delete n.about;
             if (types.get(n.node_id)) {
                 n.console_type = types.get(n.node_id);
             }
@@ -545,6 +551,9 @@ class LabPage {
             }
             if (!n.guest && guests.has(n.name)) {
                 n.guest = guests.get(n.name);
+            }
+            if (cards.has(n.name)) {
+                Object.assign(n, cards.get(n.name));
             }
         });
         // The texts and boxes a teacher put on a library lab are the plugin's (lab_definition::drawings): the project of

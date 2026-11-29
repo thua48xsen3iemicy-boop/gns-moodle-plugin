@@ -46,6 +46,13 @@ path ("C:\\ToISO"), whose files a student may turn into an ISO image (CONTRACTS 
 image take that image into their CD-ROM drive. Only the administrator names the directory; public() carries just
 `iso_source: true` and `iso_target: true`.
 
+credentials (any kind): the default accounts of the image, up to four {username, password, note}, so a student finds the
+login in the node card instead of asking for it. The password is shown to everybody who sees the lab: put only the
+well-known defaults of a lab image here. An empty password means none; `note` is a short hint ("asks for a new password").
+about (any kind): a few paragraphs about the system of the image (what it is, who makes it, since when, a fact or two) for
+the node card. Plain text, a newline starts a paragraph. Both texts - `about` and `note` - are one string or one per
+Moodle language, {"ru": "...", "en": "..."}. public() carries both as they are; a derived image keeps those of its base.
+
 busy_cpus (iou and qemu): how many CPUs a node of the image keeps busy all the time, idle or not (Cisco IOSv/IOL,
 some proprietary images spin on their CPU). Placement counts them as real CPUs of the Proxmox node, never
 overcommitted (orchestrator.placement); other vCPUs share the node's CPUs by NODE_CPU_OVERCOMMIT. An iou node takes
@@ -59,9 +66,9 @@ iou Ethernet{adapter}/{port} (4 ports per adapter), qemu Ethernet{adapter}, vpcs
 import json
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 IMAGE_ID_RE = r"^[a-z0-9][a-z0-9._-]{0,63}$"
 PORT_NAMES = {"iou": "Ethernet{adapter}/{port}", "qemu": "Ethernet{adapter}", "vpcs": "Ethernet{adapter}"}
@@ -84,6 +91,16 @@ MACHINE_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,63}$"
 AdapterType = Literal["e1000", "e1000e", "virtio-net-pci", "vmxnet3", "rtl8139"]
 # iso_source: slot/api/models.py ISO_PATH_PATTERN. No control characters: the slot quotes it into a guest shell command.
 ISO_PATH_PATTERN = r"^(/|[A-Za-z]:\\)[^\x00-\x1f\x7f]{0,254}$"
+# Texts for people (credentials, about): no control characters; about keeps its newlines (paragraphs).
+LINE_PATTERN = r"^[^\x00-\x1f\x7f]*$"
+TEXT_PATTERN = r"^[^\x00-\x09\x0b-\x1f\x7f]*$"
+LANG_PATTERN = r"^[a-z]{2,3}(_[a-z0-9]{1,8})*$"  # Moodle language codes: "ru", "en", "pt_br"
+Lang = Annotated[str, StringConstraints(pattern=LANG_PATTERN)]
+NoteText = Annotated[str, StringConstraints(min_length=1, max_length=200, pattern=LINE_PATTERN)]
+AboutText = Annotated[str, StringConstraints(min_length=1, max_length=2000, pattern=TEXT_PATTERN)]
+# One string for every language, or one per Moodle language; the plugin picks the language of the page.
+Note = NoteText | Annotated[dict[Lang, NoteText], Field(min_length=1, max_length=16)]
+About = AboutText | Annotated[dict[Lang, AboutText], Field(min_length=1, max_length=16)]
 VPCS_MEMORY_MB = 32  # Counted for the CT size; VPCS has no memory setting
 
 
@@ -110,6 +127,14 @@ class Range(Strict):
 class ProvisionCommand(Strict):
     command: str = Field(min_length=1, max_length=8192)
     timeout_seconds: int = Field(default=20, ge=1, le=120)
+
+
+class Credential(Strict):
+    """A default account of an image, shown in the node card (CONTRACTS 2.6)."""
+
+    username: str = Field(min_length=1, max_length=64, pattern=LINE_PATTERN)
+    password: str = Field(max_length=128, pattern=LINE_PATTERN)  # "": no password
+    note: Note | None = None
 
 
 class SlotOptions(Strict):
@@ -154,6 +179,8 @@ class Image(Strict):
     busy_cpus: int = Field(default=0, strict=True, ge=0, le=16)  # CPUs a node keeps busy all the time (placement)
     iso_source: str | None = Field(default=None, pattern=ISO_PATH_PATTERN)  # CONTRACTS 2.12
     iso_target: bool = Field(default=False, strict=True)
+    credentials: list[Credential] = Field(default_factory=list, max_length=4)  # CONTRACTS 2.6, node card
+    about: About | None = None  # CONTRACTS 2.6, node card
     sha256: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     derived: dict | None = None
     featured: bool = False
@@ -239,6 +266,13 @@ class Image(Strict):
         """Whether the lab constructor can set the network of a node with this image."""
         return self.kind == "vpcs" or self.net_config is not None
 
+    def card(self) -> dict:
+        """What the node card shows about the image: its default accounts and a word about its system."""
+        return {
+            **({"credentials": [c.model_dump(exclude_none=True) for c in self.credentials]} if self.credentials else {}),
+            **({"about": self.about} if self.about is not None else {}),
+        }
+
     def public(self) -> dict:
         """What the plugin's editor gets: no file names, no slot options."""
         return {
@@ -258,6 +292,7 @@ class Image(Strict):
             **({"iso_target": True} if self.iso_target else {}),
             **({"extra_disks": {"max": MAX_EXTRA_DISKS, "size_gb": dict(EXTRA_DISK_GB)}} if self.extra_disks else {}),
             **({"extra_consoles": {"max": MAX_EXTRA_CONSOLES}} if self.extra_consoles else {}),
+            **self.card(),
             **({"derived": self.derived, "featured": self.featured, "retired": self.retired} if self.derived else {}),
         }
 

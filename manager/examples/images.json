@@ -54,6 +54,11 @@
       "ram_mb": {"default": 768, "min": 512, "max": 4096},
       "cpus": {"default": 1, "min": 1, "max": 2},
       "adapters": {"default": 1, "min": 1, "max": 4},
+      "credentials": [{"username": "root", "password": "gns3"}],
+      "about": {
+        "ru": "Debian — один из старейших дистрибутивов Linux: его объявил Иэн Мёрдок 16 августа 1993 года. Название сложено из имён Debra и Ian.\nДистрибутив делают добровольцы по «Общественному договору Debian»; на нём основаны Ubuntu и многие другие системы.\nВыпуски названы в честь героев мультфильма «История игрушек»: Debian 12 «Bookworm» вышел 10 июня 2023 года. Пакеты ставятся командой apt.",
+        "en": "Debian is one of the oldest Linux distributions: Ian Murdock announced it on 16 August 1993. The name joins the names Debra and Ian.\nVolunteers make it under the Debian Social Contract; Ubuntu and many other systems are built on it.\nReleases are named after Toy Story characters: Debian 12 \"Bookworm\" came out on 10 June 2023. Packages are installed with apt."
+      },
       "slot": {"disk_interface": "virtio"}
     },
     {
@@ -67,6 +72,13 @@
       "ram_mb": {"default": 256, "min": 256, "max": 1024},
       "cpus": {"default": 1, "min": 1, "max": 2},
       "adapters": {"default": 4, "min": 1, "max": 8},
+      "credentials": [{"username": "admin", "password": "",
+                       "note": {"ru": "при первом входе попросит задать новый пароль",
+                                "en": "asks for a new password at the first login"}}],
+      "about": {
+        "ru": "RouterOS — операционная система маршрутизаторов латвийской компании MikroTik (Рига, с 1996 года).\nCHR (Cloud Hosted Router) — её версия для виртуальных машин; бесплатная лицензия ограничивает скорость интерфейса 1 Мбит/с.\nНастраивается из консоли, через Winbox и веб-интерфейс WebFig.",
+        "en": "RouterOS is the router operating system of MikroTik, a Latvian company (Riga, since 1996).\nCHR (Cloud Hosted Router) is its version for virtual machines; the free licence limits an interface to 1 Mbit/s.\nIt is configured from the console, with Winbox or the WebFig web interface."
+      },
       "slot": {"disk_interface": "virtio"}
     },
     {

@@ -733,6 +733,13 @@ class lab_definition {
                 // MikroTik RouterOS: the console snippets of the node are those of RouterOS (snippets.js kindOf).
                 $nodes[count($nodes) - 1]['guest'] = 'routeros';
             }
+            foreach (['credentials', 'about'] as $field) {
+                // The card of the image (manager CONTRACTS 2.6): its default accounts and a word about its system, as
+                // the catalog gives them; the node card picks the language (model.js localText) and escapes the text.
+                if (isset($image->$field)) {
+                    $nodes[count($nodes) - 1][$field] = $image->$field;
+                }
+            }
         }
         $links = [];
         foreach ($def['links'] ?? [] as $i => $link) {

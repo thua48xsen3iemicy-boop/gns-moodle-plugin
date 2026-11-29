@@ -218,6 +218,14 @@ for _image in IMAGES:  # Random guest interface names (CONTRACTS 2.6): the Debia
         _image["random_ifnames"] = True
         # Additional blank disks (CONTRACTS 2.6): the numbers are the manager's
         _image["extra_disks"] = {"max": 3, "size_gb": {"default": 1, "min": 1, "max": 20}}
+# The card of the image (CONTRACTS 2.6, manager 0.43.0): default accounts and a word about the system, for the node card
+next(i for i in IMAGES if i["id"] == "debian12").update(
+    credentials=[{"username": "root", "password": "gns3"},
+                 {"username": "student", "password": "student", "note": {"ru": "может sudo", "en": "may sudo"}}],
+    about={"ru": "Debian — один из старейших дистрибутивов Linux: его объявил Иэн Мёрдок 16 августа 1993 года.\n"
+                 "Debian 12 «Bookworm» вышел 10 июня 2023 года.",
+           "en": "Debian is one of the oldest Linux distributions: Ian Murdock announced it on 16 August 1993.\n"
+                 "Debian 12 \"Bookworm\" came out on 10 June 2023."})
 LIMITS = {"max_nodes": 30, "max_memory_mb": 32768, "max_cpus": 16, "max_disk_gb": None, "images": "*"}
 LAB_FORMAT = "gns3lab.lab/1"
 LAB_FORMAT_2 = "gns3lab.lab/2"  # segments (not checked by the mock) and the teacher's setup steps (CONTRACTS §2.6)

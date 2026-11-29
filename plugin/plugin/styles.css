@@ -5501,6 +5501,12 @@ from{transform:translateY(40%);opacity:.3}
 .gns3lab-student.canvas-ui .object-content h3{font:600 13px var(--body);margin:16px 0 8px}
 .gns3lab-student.canvas-ui .object-content .card-foot{font-size:12px;margin-top:14px}
 .gns3lab-student.canvas-ui .object-content .card-empty{padding:18px 0}
+.gns3lab-student.canvas-ui .object-content .card-login td{user-select:all;-webkit-user-select:all}
+.gns3lab-student.canvas-ui .object-content .card-login td i{color:var(--muted);user-select:none;-webkit-user-select:none}
+.gns3lab-student.canvas-ui .object-content .card-login .card-login-note td{padding-top:0;color:var(--muted);font:12px/1.45 var(--body);user-select:text;-webkit-user-select:text}
+.gns3lab-student.canvas-ui .object-content .card-login tr:has(+ .card-login-note) td{border-bottom:0}
+.gns3lab-student.canvas-ui .object-content .card-note{font-size:12px;margin-top:8px}
+.gns3lab-student.canvas-ui .object-content .card-about p{margin:0 0 8px;color:var(--fg);font-size:13px;line-height:1.55}
 .gns3lab-student.canvas-ui .object-content .mac-toggle{margin-bottom:10px}
 .gns3lab-student.canvas-ui .tasks-toggle{position:absolute;right:14px;top:14px;z-index:5;height:40px;background:var(--k-ctl);border-color:var(--k-card-line);border-radius:10px;box-shadow:var(--shadow)}
 .gns3lab-student.canvas-ui .hud-tools{position:absolute;left:29px;top:106px;z-index:4;display:flex;flex-direction:column;gap:6px;box-sizing:border-box}
