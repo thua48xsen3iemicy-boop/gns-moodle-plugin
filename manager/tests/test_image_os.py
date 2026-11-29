@@ -60,3 +60,16 @@ def test_an_iou_image_is_ios():
 def test_a_derived_image_keeps_the_os_of_its_base():
     derived = IMAGES["debian12"].model_copy(update={"id": "d1", "title": "D1", "derived": {"base": "debian12"}})
     assert derived.public()["os"] == IMAGES["debian12"].public()["os"]
+
+
+def test_the_network_mechanism_is_public():
+    """The prompts of the plugin tell how the network of a guest is configured (CONTRACTS 2.6, manager 0.45.0)."""
+    assert IMAGES["debian12"].public()["net_config"] == "ifupdown"
+    assert IMAGES["mikrotik-chr7"].public()["net_config"] == "routeros"
+    assert Image(**QEMU, net_config="networkmanager").public()["net_config"] == "networkmanager"
+    for image in (Image(**QEMU), IMAGES["lab-uplink"], IMAGES["cisco-iou-l2"], IMAGES["vpcs"]):
+        assert "net_config" not in image.public()
+    derived = IMAGES["debian12"].model_copy(update={"id": "d1", "title": "D1", "derived": {"base": "debian12"}})
+    assert derived.public()["net_config"] == "ifupdown"
+    # The public view still carries no file and no slot options
+    assert {"file", "slot"}.isdisjoint(IMAGES["debian12"].public())

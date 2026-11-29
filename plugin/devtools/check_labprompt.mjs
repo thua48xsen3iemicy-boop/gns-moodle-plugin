@@ -1,7 +1,7 @@
 // Checks the pure functions of plugin/amd/src/labprompt.js without Moodle or a browser: the lab as the prompts for a neural
 // network tell it ([[LAB]] of prompts/checks.*.md and prompts/setup.*.md) — the system of every device, its cabled
-// interfaces with peers, segments and addresses, the names of interfaces in the guest where they are known — and the shell
-// of a device by its system.
+// interfaces with peers, segments and addresses, the names of interfaces in the guest where they are known, the network
+// mechanism of a Linux guest — and the shell of a device by its system.
 //
 //   node plugin/devtools/check_labprompt.mjs        (Node 22; exit code 1 if a scenario fails)
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ export async function resolve(specifier, context, next) {
 export async function load(url, context, next) {
     return next(url, url.startsWith(src) ? {...context, format: 'module'} : context);
 }`));
-const {promptLab, familyOf, shellOf, guestName} = await import(srcUrl + 'labprompt.js');
+const {promptLab, familyOf, shellOf, guestName, networkOf} = await import(srcUrl + 'labprompt.js');
 
 let failed = 0;
 const scenario = (name, fn) => {
@@ -151,6 +151,29 @@ scenario('a lab without segments has no "segments"; a catalog lab without ports 
     assert.equal('segments' in lab, false);
     assert.deepEqual(lab.nodes[0].interfaces, [{port: '0/0', adapter: 0, peer: 'B 1/0'}]);
     assert.deepEqual(lab.nodes[1].interfaces, [{port: '1/0', adapter: 1, peer: 'A 0/0'}]);
+});
+
+scenario('the network mechanism of a Linux guest goes into its system; other systems and unknown values do not', () => {
+    assert.equal(networkOf({net_config: 'ifupdown'}), 'ifupdown');
+    assert.equal(networkOf({net_config: 'routeros'}), null); // RouterOS is its family already
+    assert.equal(networkOf({net_config: 'template'}), null);
+    assert.equal(networkOf({}), null);
+    const nodes = [
+        {name: 'PC1', kind: 'qemu', os: {family: 'linux', name: 'Debian 13'}, net_config: 'ifupdown'},
+        {name: 'PC2', kind: 'qemu', os: {family: 'linux'}, net_config: 'networkmanager'},
+        {name: 'PC3', kind: 'qemu', os: null, net_config: 'netplan'}, // an older manager without `os`
+        {name: 'GW', kind: 'qemu', guest: 'routeros', os: {family: 'routeros'}, net_config: 'routeros'},
+        {name: 'WIN', kind: 'qemu', os: {family: 'windows'}, net_config: 'ifupdown'}, // a catalog the manager refuses
+        {name: 'BOX', kind: 'qemu', os: null},
+    ];
+    const by = new Map(promptLab({nodes, links: []}).nodes.map(n => [n.name, n]));
+    assert.deepEqual(by.get('PC1').os, {family: 'linux', name: 'Debian 13', network: 'ifupdown'});
+    assert.deepEqual(by.get('PC2').os, {family: 'linux', network: 'networkmanager'});
+    assert.deepEqual(by.get('PC3').os, {family: 'linux', network: 'netplan'});
+    assert.deepEqual(by.get('GW').os, {family: 'routeros'});
+    assert.deepEqual(by.get('WIN').os, {family: 'windows'});
+    assert.equal(by.get('BOX').os, null);
+    assert.equal(shellOf(nodes[2]), 'sh');
 });
 
 scenario('broken input does not throw', () => {

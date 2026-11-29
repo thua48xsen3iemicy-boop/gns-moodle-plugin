@@ -15,7 +15,8 @@
 
 /**
  * The lab as the prompts for a neural network tell it ([[LAB]] of prompts/checks.*.md and prompts/setup.*.md): every device
- * with its system (and `internet: true` on the provider of the lab) and the interfaces it is cabled by, each with its
+ * with its system and, for Linux, how it configures its network (and `internet: true` on the provider of the lab) and the
+ * interfaces it is cabled by, each with its
  * peer, its segment and address, and its name in the guest where the name is known; then the segments with their planned
  * addresses.
  *
@@ -31,6 +32,18 @@ import {parseSubnet, plan} from 'mod_gns3lab/segments';
 
 /** Families of systems of the image catalog (manager CONTRACTS §2.6 `os`). */
 export const FAMILIES = ["linux", "windows", "routeros", "ios", "vpcs", "other"];
+
+/** The network mechanisms of a Linux guest (manager CONTRACTS §2.6 `net_config`, manager 0.45.0). */
+export const LINUX_NETWORKS = ["ifupdown", "networkmanager", "netplan", "networkd"];
+
+/**
+ * How a Linux device configures its network, as the image catalog says: the prompt names it so that a step or a script
+ * uses that mechanism instead of trying every one.
+ *
+ * @param {Object|null} node device {net_config}
+ * @return {string|null} ifupdown, networkmanager, netplan or networkd; null when unknown or not Linux
+ */
+export const networkOf = node => (node && LINUX_NETWORKS.includes(node.net_config) ? node.net_config : null);
 
 /**
  * The family of the system of a device: the catalog's `os`, else what its kind and guest tell, else null.
@@ -81,8 +94,8 @@ const isEnd = e => !!e && typeof e.node === "string" && Number.isInteger(e.adapt
 /**
  * The lab for a prompt.
  *
- * @param {Object} lab nodes [{name, image, kind, category, os ({family, name} or null), guest, uplink_port (adapter or
- *     null), random_ifnames, ports [{adapter, port, name}] (none: names "adapter/port")}], links [{a, b}] (ends {node,
+ * @param {Object} lab nodes [{name, image, kind, category, os ({family, name} or null), guest, net_config, uplink_port
+ *     (adapter or null), random_ifnames, ports [{adapter, port, name}] (none: names "adapter/port")}], links [{a, b}] (ends {node,
  *     adapter, port}), segments (as in the lab definition gns3lab.lab/2: name, subnet.fixed, vlan.fixed, gateway,
  *     members, configure)
  * @param {Function} [extra] node → fields of its block (scripts, step, shell) put after kind and category
@@ -134,7 +147,9 @@ export const promptLab = (lab, extra = () => ({})) => {
   });
   const out = nodes.map(n => {
     const family = familyOf(n);
-    const os = family ? Object.assign({family}, n.os && n.os.name ? {name: String(n.os.name)} : {}) : null;
+    const network = family === "linux" || family === null ? networkOf(n) : null;
+    const os = family || network ? Object.assign({family: family || "linux"}, n.os && n.os.name ? {name: String(n.os.name)} : {},
+      network ? {network} : {}) : null;
     const ports = Array.isArray(n.ports) && n.ports.length ? n.ports
       : [...new Set([...peers.keys(), ...inSegment.keys()].filter(k => k.startsWith(n.name + "|")))].map(k => {
         const [adapter, port] = k.slice(n.name.length + 1).split("/").map(Number);

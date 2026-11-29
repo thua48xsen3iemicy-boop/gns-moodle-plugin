@@ -46,13 +46,39 @@
   что шаг упал (:error).
 - Скрипт работает без терминала и без человека: никаких вопросов и пейджеров — apt-get -y, DEBIAN_FRONTEND=noninteractive.
 - "config" у IOL дописывается к конфигурации, где уже есть hostname (имя устройства) и адреса сегментов: не повторяй их.
+- Сегмент настраивает только адрес интерфейса и маршрут по умолчанию (у маршрутизатора IOL — ещё адрес шлюза). Всё
+  остальное — шагами: DNS, NAT и маскарад, DHCP, статические маршруты, имя устройства, адрес шлюза на маршрутизаторе
+  MikroTik или Linux.
+- Сеть Linux настраивай механизмом устройства ("network" в "os", ниже) и только им — без проверок «а вдруг другой». Пиши
+  в файлы механизма, а не только командой ip: настройка должна пережить перезагрузку.
+  - "ifupdown" — /etc/network/interfaces и interfaces.d/; применить: ifdown, затем ifup интерфейса. DNS —
+    /etc/resolv.conf (если это ссылка в /run/systemd/resolve — файл в /etc/systemd/resolved.conf.d/ и перезапуск
+    systemd-resolved);
+  - "networkmanager" — nmcli: профиль интерфейса (nmcli -t -f NAME,DEVICE connection show), nmcli connection modify …
+    ipv4.method manual ipv4.addresses … ipv4.gateway … ipv4.dns …, затем nmcli connection up;
+  - "netplan" — YAML в /etc/netplan/ (свой файл, например 90-lab.yaml, chmod 600), затем netplan apply; DNS —
+    nameservers;
+  - "networkd" — файл .network в /etc/systemd/network/ ([Match] Name=…), затем networkctl reload и networkctl reconfigure
+    интерфейса; DNS — DNS= в [Network].
+  Нет "network" — механизм неизвестен: настраивай то, что от него не зависит, или узнай механизм в начале скрипта.
+- MikroTik RouterOS:
+  - шаг может начаться раньше, чем гость поднял порты (на роутере без сегментов он — первая команда). Начинай с ожидания:
+    `:local t 0; :while ([:len [/interface ethernet find]] < N && $t < 90) do={:delay 1s; :set t ($t + 1)}` (N — сколько
+    портов нужно), "timeout" — 120;
+  - порт адаптера N — N-й (с 0) порт по возрастанию MAC: так его находит система. "guest" — имя по умолчанию, обычно
+    оно совпадает; надёжно — так (подставь номер вместо N):
+    `:local macs ({}); :foreach i in=[/interface ethernet find] do={:set ($macs->[/interface ethernet get $i mac-address]) $i}; :local ids ({}); :foreach m,i in=$macs do={:set ids ($ids, $i)}; :local IF [/interface ethernet get [:pick $ids N] name]`
+  - повторный add того же (адреса, правила, пользователя) — ошибка: сначала remove [find …] или
+    :if ([:len [find …]] = 0) do={…};
+  - пиши полные пути в каждой строке (/ip address add …), без строк-«меню» вроде одиночного /ip address.
 
 ## Лаба
 
 Устройства лабы — в том порядке, в каком они готовятся. У каждого:
 
-- "image" — образ; "os" — система: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other") и "name" — какая
-  именно; null — система неизвестна (скорее всего Linux);
+- "image" — образ; "os" — система: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other"), "name" — какая
+  именно и у Linux "network" — чем настроена сеть: "ifupdown", "networkmanager", "netplan" или "networkd" (правила выше);
+  null — система неизвестна (скорее всего Linux);
 - "internet": true — выход лабы в интернет (провайдер); его внешнего порта в "interfaces" нет;
 - "step" — чем на нём задаётся шаг: "run" (скрипт, с "shell" для него) или "config"; null — шагов на нём не бывает
   (у Windows их пока нет);

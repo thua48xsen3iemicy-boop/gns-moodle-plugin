@@ -11,7 +11,8 @@ slot's ticket (labdef.deploy_ticket); nodes of other images get no such field.
 net_config (qemu only): which mechanism configures the network inside the guest - ifupdown, networkmanager, netplan,
 networkd, or routeros (MikroTik CHR: a RouterOS script instead of /bin/sh). It is what lets the lab constructor
 preconfigure addresses (netconfig.py, lab constructor README §4.1); an image without it (and not vpcs) cannot be a
-member of a segment. `preconfig` in public() says whether it can.
+member of a segment. `preconfig` in public() says whether it can. public() also gives the mechanism itself, so that the
+prompts of the plugin tell a neural network how the network of the guest is configured (CONTRACTS 2.6).
 
 random_ifnames (qemu with a /bin/sh net_config only): the guest can take random interface names (ifnames.py), so the
 lab editor offers the teacher a checkbox for nodes of the image. public() carries `random_ifnames: true` then.
@@ -328,6 +329,7 @@ class Image(Strict):
             **({"uplink_port": self.uplink_port} if self.uplink_port is not None else {}),
             # The plugin picks console snippets by it; only RouterOS images carry the field (CONTRACTS 2.6).
             **({"guest": "routeros"} if self.net_config == "routeros" else {}),
+            **({"net_config": self.net_config} if self.net_config is not None else {}),
             **({"random_ifnames": True} if self.random_ifnames else {}),
             **({"iso_source": True} if self.iso_source is not None else {}),
             **({"iso_target": True} if self.iso_target else {}),

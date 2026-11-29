@@ -46,8 +46,8 @@ class checks_lab {
      *
      * @param string|array|null $lab what lab_of() gives
      * @return array found (bool), catalog (bool: a reference lab), nodes [{name, image, kind, category, scripts, os
-     *     {family, name}, guest, uplink (adapter or null), randomifnames, ports [{adapter, port, name}]}], links [{a, b}]
-     *     (ends {node, adapter, port}), segments (list), labchecks (gns3lab.checks/1 of the lab or null),
+     *     {family, name}, guest, netconfig, uplink (adapter or null), randomifnames, ports [{adapter, port, name}]}],
+     *     links [{a, b}] (ends {node, adapter, port}), segments (list), labchecks (gns3lab.checks/1 of the lab or null),
      *     setup [{id, title, node}] (the setup steps of the lab without their code: what the student is given,
      *     docs/lab-setup/README.md §9)
      */
@@ -84,6 +84,7 @@ class checks_lab {
                     // What the prompts tell of the device (labprompt.js): its system, its ports and the external one.
                     'os' => self::os($image->os ?? null),
                     'guest' => (string) ($image->guest ?? ''),
+                    'netconfig' => self::netconfig($image->net_config ?? null),
                     'uplink' => is_int($uplink) ? $uplink : null,
                     'randomifnames' => !empty($node['random_ifnames']),
                     'ports' => $ports,
@@ -125,7 +126,7 @@ class checks_lab {
                 $routeros = $type === 'qemu' && preg_match('/(^|[^a-z])(chr|mikrotik|routeros)([^a-z]|$)/i', $disk);
                 $out['nodes'][] = ['name' => $node->name, 'image' => $type, 'kind' => $type, 'category' => '',
                     'scripts' => $type === 'qemu', 'os' => self::os(null), 'guest' => $routeros ? 'routeros' : '',
-                    'uplink' => null, 'randomifnames' => false, 'ports' => $ports];
+                    'netconfig' => '', 'uplink' => null, 'randomifnames' => false, 'ports' => $ports];
             }
             foreach ($doc->topology->links ?? [] as $link) {
                 $ends = [];
@@ -140,6 +141,16 @@ class checks_lab {
             $out['found'] = true;
         }
         return $out;
+    }
+
+    /**
+     * The network mechanism of an image as the prompts know it (manager CONTRACTS 2.6 `net_config`, manager 0.45.0).
+     *
+     * @param mixed $netconfig `net_config` of the image catalog
+     * @return string one of the mechanisms the lab manager knows, empty when the catalog does not tell
+     */
+    protected static function netconfig(mixed $netconfig): string {
+        return in_array($netconfig, ['ifupdown', 'networkmanager', 'netplan', 'networkd', 'routeros'], true) ? $netconfig : '';
     }
 
     /**
