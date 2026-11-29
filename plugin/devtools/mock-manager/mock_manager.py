@@ -92,6 +92,7 @@ interface, router, exit, end, Ctrl+Z, Ctrl+U) меняют приглашени�
 - следующий запуск лабы с шагом "run" падает в нём: SETUP_FAILED (retryable false) и setup_error у failed-сессии;
   step — шаг с этим id или первый шаг "run":
     curl -X POST localhost:8090/mock/setup/fail-next -d '{"step": "web", "exit_code": 100, "message": "E: no nginx"}'
+    (необязательно "output": {"stdout": "…", "stderr": "…"} — конец вывода шага, менеджер 0.47.0; без него — пример apt)
 
 Управление для ручных проверок:
     curl -X POST localhost:8090/mock/nodes/<node_id>/stop    # нода остановлена: консоль закроется
@@ -566,7 +567,7 @@ class Session:
         self.checks = None  # gns3lab.checks/1 of the activity (CONTRACTS §2.9, activity checks), None: the lab's
         self.checks_def = None
         self.checks_error = None
-        self.setup_error = None  # CONTRACTS 2.3: {step, node, exit_code, message} of a failed setup step
+        self.setup_error = None  # CONTRACTS 2.3: {step, node, exit_code, message, output?} of a failed setup step
 
     def status(self):
         return self.state()[0]
@@ -957,6 +958,10 @@ async def create_session(request):
         s.fail = {"code": "SETUP_FAILED", "retryable": False}
         s.setup_error = {"step": step["id"], "node": step["node"], "exit_code": int(want.get("exit_code", 100)),
                          "message": str(want.get("message", "E: Unable to locate package nginx"))[:100]}
+        output = want.get("output", {"stdout": "Reading package lists...\nBuilding dependency tree...\n",
+                                     "stderr": "E: Unable to locate package nginx\n"})
+        if isinstance(output, dict) and any(output.get(k) for k in ("stdout", "stderr")):
+            s.setup_error["output"] = {k: str(output.get(k) or "")[-4000:] for k in ("stdout", "stderr")}
         m.setup_fail_next = None
     s.workspace = m.workspaces.setdefault((site, user_id, instance_id, s.key), len(m.workspaces) + 1)
     for node in m.labs[s.key]['doc']['topology']['nodes']:
@@ -1356,7 +1361,7 @@ def normal_setup(lab):
 async def mock_setup_fail_next(request):
     body = await request.json() if (await request.text()).strip() else {}
     m: Manager = request.app["m"]
-    m.setup_fail_next = {k: body[k] for k in ("step", "exit_code", "message") if k in body}
+    m.setup_fail_next = {k: body[k] for k in ("step", "exit_code", "message", "output") if k in body}
     return web.json_response({"setup_fail_next": m.setup_fail_next})
 
 

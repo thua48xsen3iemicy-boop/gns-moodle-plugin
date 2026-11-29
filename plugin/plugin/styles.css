@@ -866,8 +866,49 @@ body.gns3lab-fullscreen {
 .gns3lab-student .cmsg.setuperr {
     overflow-wrap: anywhere;
 }
-.gns3lab-student .btn.setupfix {
+.gns3lab-student .btn.setupfix,
+.gns3lab-student .btn.setupoutbtn {
     margin-left: 6px;
+}
+/* The end of the output of a failed setup step (session.js showSetupOutput): text of the guest. */
+.gns3lab-student dialog.setupout {
+    width: min(900px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px);
+    padding: 16px;
+    color: var(--fg, #212529);
+    background: var(--panel, #fff);
+    border: 1px solid var(--line, #dee2e6);
+    border-radius: 8px;
+}
+.gns3lab-student dialog.setupout::backdrop {
+    background: rgba(0, 0, 0, .4);
+}
+.gns3lab-student .setupout-h {
+    font-size: 1.05rem;
+    margin: 0 0 12px;
+    overflow-wrap: anywhere;
+}
+.gns3lab-student .setupout-stream h3 {
+    font-size: .85rem;
+    font-family: var(--bs-font-monospace, monospace);
+    margin: 0 0 4px;
+}
+.gns3lab-student .setupout-stream pre {
+    max-height: 40vh;
+    overflow: auto;
+    margin: 0 0 12px;
+    padding: 8px;
+    font-size: .8rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: #e6e6e6;
+    background: #1e1e1e;
+    border-radius: 4px;
+}
+.gns3lab-student .setupout-note {
+    font-size: .8rem;
+    color: var(--muted, #6c757d);
+    margin: 0 0 12px;
 }
 .gns3lab-student .cmsg a {
     color: inherit;

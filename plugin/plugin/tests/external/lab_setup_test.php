@@ -187,7 +187,18 @@ final class lab_setup_test extends \advanced_testcase {
             get_state::execute($lab->cmid, (int) $student->id));
 
         $this->assertSame(['step' => 'web', 'node' => 'PC1', 'exitcode' => 100,
-            'message' => 'E: Unable to locate package <nginx>'], $state['session']['setuperror']);
+            'message' => 'E: Unable to locate package <nginx>', 'stdout' => '', 'stderr' => ''],
+            $state['session']['setuperror']);
+
+        // The ends of the output of the step (manager 0.47.0): text of the guest, the end of a long stream.
+        $session = self::failed_session();
+        $session['setup_error']['output'] = ['stdout' => str_repeat('x', 5000) . 'end',
+            'stderr' => "E: Unable to locate package <nginx>\n"];
+        $this->manager->on('GET', '/api/v1/sessions', 200, $session);
+        $state = external_api::clean_returnvalue(get_state::execute_returns(),
+            get_state::execute($lab->cmid, (int) $student->id));
+        $this->assertSame(str_repeat('x', 3997) . 'end', $state['session']['setuperror']['stdout']);
+        $this->assertSame("E: Unable to locate package <nginx>\n", $state['session']['setuperror']['stderr']);
 
         // Another failure has no step, even for an observer.
         $other = fake_manager::session('failed');

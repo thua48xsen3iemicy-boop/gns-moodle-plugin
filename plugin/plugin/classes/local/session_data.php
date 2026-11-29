@@ -35,6 +35,9 @@ class session_data {
     /** Statuses after which the session does not change any more. */
     public const FINAL_STATUSES = ['stopped', 'failed'];
 
+    /** Characters of each stream of the output of a failed setup step (manager CONTRACTS §2.3 setup_error.output). */
+    public const OUTPUT_CHARS = 4000;
+
     /**
      * Description of a session for execute_returns().
      *
@@ -89,6 +92,8 @@ class session_data {
                 'node' => new external_value(PARAM_TEXT, 'Its node'),
                 'exitcode' => new external_value(PARAM_INT, 'Its exit code (always 1 on RouterOS)'),
                 'message' => new external_value(PARAM_RAW, 'Last line of its stderr, text of the guest, may be empty'),
+                'stdout' => new external_value(PARAM_RAW, 'End of its stdout, text of the guest, may be empty', VALUE_DEFAULT, ''),
+                'stderr' => new external_value(PARAM_RAW, 'End of its stderr, text of the guest, may be empty', VALUE_DEFAULT, ''),
             ], 'Which setup step failed (CONTRACTS §2.3 setup_error): only to the lab author and observers', VALUE_OPTIONAL),
         ], 'Lab session', $required);
     }
@@ -168,7 +173,24 @@ class session_data {
             'node' => \core_text::substr((string) ($setup->node ?? ''), 0, 80),
             'exitcode' => is_int($setup->exit_code ?? null) ? $setup->exit_code : 0,
             'message' => \core_text::substr((string) ($setup->message ?? ''), 0, 200),
+            // The ends of its output (manager 0.47.0 with slot 0.32.0): none from an older manager.
+            'stdout' => self::output_tail($setup, 'stdout'),
+            'stderr' => self::output_tail($setup, 'stderr'),
         ]];
+    }
+
+    /**
+     * The end of one stream of setup_error.output, at most OUTPUT_CHARS characters: what the manager sends.
+     *
+     * @param \stdClass $setup setup_error of the manager
+     * @param string $stream stdout or stderr
+     * @return string empty without the output
+     */
+    private static function output_tail(\stdClass $setup, string $stream): string {
+        $output = $setup->output ?? null;
+        $text = $output instanceof \stdClass && is_string($output->$stream ?? null) ? $output->$stream : '';
+        $length = \core_text::strlen($text);
+        return $length > self::OUTPUT_CHARS ? \core_text::substr($text, $length - self::OUTPUT_CHARS) : $text;
     }
 
     /**
