@@ -3652,7 +3652,9 @@ body.gns3lab-fullscreen {
 .gns3lab-editor .ed-members tr.bad td:first-child {
     box-shadow: inset 3px 0 0 var(--bad);
 }
-.gns3lab-editor .ed-members .rowbtn {
+/* A row button in a table holds bare text: the grid of .rowbtn (icon, text, tag) would squeeze it into its 14px column
+   and set it letter by letter (the peer of a port, a member of a segment). */
+.gns3lab-editor .ed-ports .rowbtn {
     display: inline-block;
     width: auto;
     padding: 2px 6px;
