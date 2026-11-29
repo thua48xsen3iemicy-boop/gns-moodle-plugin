@@ -6,7 +6,7 @@ import httpx
 import pytest
 from api import labs
 from api.console import TelnetStripper
-from api.lifecycle import Lifecycle
+from api.lifecycle import Lifecycle, ProvisionFailed
 from api.models import DeployTicket
 from fastapi.testclient import TestClient
 from main import app
@@ -23,6 +23,8 @@ def mock_server(tmp_path, monkeypatch):
     async def provision(self, lab, node, spec, initial):
         if spec["name"] == "bad-provision":
             raise RuntimeError("mandatory provisioning failed")
+        if spec["name"] == "bad-step":
+            raise ProvisionFailed(BAD_STEP, spec["name"])
 
     monkeypatch.setattr(Lifecycle, "provision", provision)
     monkeypatch.setattr(labs, "OVMF_DIR", tmp_path / "ovmf")  # no OVMF unless a test puts it there
@@ -202,22 +204,39 @@ def payload(name="D1"):
     }
 
 
+# A failed setup step of the manager: apt wrote to stdout, the step and its wrapper to stderr (sh wrapper, CONTRACTS 2.6).
+BAD_STEP = {"exit_code": 100, "stdout": "Reading package lists...\n" * 400 + "Building dependency tree...\n",
+            "stderr": "E: Unable to locate package nginx-full\n\ngns3lab-setup web exit 100: E: Unable to locate package"}
+
+
 @pytest.mark.parametrize("name", ["bad-start", "bad-provision"])
 def test_failures(mock_server, name):
     client, _, _ = mock_server
     data = payload(name)
-    assert (
-        wait(client, client.post("/v1/labs/deploy", json=data, headers=HEADERS))[
-            "status"
-        ]
-        == "FAILED"
-    )
+    op = wait(client, client.post("/v1/labs/deploy", json=data, headers=HEADERS))
+    assert op["status"] == "FAILED"
+    assert set(op["error"]) == {"code", "message"}  # `output` is only of a failed provisioning command
     assert (
         client.get(f"/v1/labs/{data['project_id']}/status", headers=HEADERS).json()[
             "state"
         ]
         == "FAILED"
     )
+
+
+def test_a_failed_provisioning_command_leaves_the_end_of_its_output_in_the_error(mock_server):
+    # The lab is rolled back with its slot: the operation error is all that is left of the step.
+    client, _, _ = mock_server
+    data = payload("bad-step")
+    op = wait(client, client.post("/v1/labs/deploy", json=data, headers=HEADERS))
+    error = op["error"]
+    assert op["status"] == "FAILED" and error["code"] == "RuntimeError"  # The code of older slots
+    assert error["message"] == ("Mandatory provisioning command failed (exit 100) on node bad-step: "
+                                "gns3lab-setup web exit 100: E: Unable to locate package")
+    assert error["output"]["stderr"] == BAD_STEP["stderr"]
+    assert len(error["output"]["stdout"]) == 4000 and error["output"]["stdout"].endswith("Building dependency tree...\n")
+    status = client.get(f"/v1/labs/{data['project_id']}/status", headers=HEADERS).json()
+    assert status["state"] == "FAILED" and status["error"] == error
 
 
 def test_stop_resume_wipe_and_dedup(mock_server):

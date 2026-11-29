@@ -869,6 +869,12 @@ def test_a_failed_provisioning_command_names_what_the_guest_said(tmp_path, monke
     with pytest.raises(RuntimeError) as error:
         run_provision(tmp_path, monkeypatch, spec, qga=Failing())
     assert str(error.value) == "Mandatory provisioning command failed (exit -1): adapter 2 not found in the guest"
+    assert error.value.output == {"stdout": "adapter 2 not found in the guest\n",
+                                  "stderr": "\nadapter 2 not found in the guest\n"}
+    from api.lifecycle import provision_output
+
+    assert provision_output({"exit_code": 1}) == {"stdout": "", "stderr": ""}
+    assert provision_output({"stdout": None, "stderr": "x" * 9000 + "end"})["stderr"] == "x" * 3997 + "end"
     from api.lifecycle import provision_failure
 
     assert provision_failure({"exit_code": 1, "stderr": ""}) == "Mandatory provisioning command failed (exit 1)"

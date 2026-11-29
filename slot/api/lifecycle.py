@@ -23,6 +23,8 @@ from api.models import DeployTicket
 from api.qga import Priority, QgaBroker, QgaCommandError, QgaError
 
 PROVISION_MESSAGE_LIMIT = 200
+# What the operation error keeps of the output of a failed provisioning command: the end of stdout and of stderr each.
+PROVISION_OUTPUT_LIMIT = 4000
 # The agent of RouterOS answers before RouterOS has brought up its ethernet ports: a node is ready when it has
 # one port per adapter of its NodeSpec. `find` lists disabled ports too, so a student's change does not count.
 ROUTEROS_PORTS_COMMAND = ":put [:len [/interface ethernet find]]"
@@ -41,6 +43,23 @@ def provision_failure(result, node=None):
     if lines:
         text += ": " + lines[-1][:PROVISION_MESSAGE_LIMIT]
     return text
+
+
+def provision_output(result):
+    """The ends of stdout and stderr of a failed provisioning command, PROVISION_OUTPUT_LIMIT characters each.
+
+    One line of the message rarely says why a step failed: the lines before it do, and the lab leaves no other trace."""
+    return {
+        name: str(result.get(name) or "")[-PROVISION_OUTPUT_LIMIT:] for name in ("stdout", "stderr")
+    }
+
+
+class ProvisionFailed(RuntimeError):
+    """A provisioning command exited non-zero: `error.output` of the operation carries what it wrote."""
+
+    def __init__(self, result, node=None):
+        super().__init__(provision_failure(result, node))
+        self.output = provision_output(result)
 
 
 TRANSITIONS = {
@@ -940,13 +959,13 @@ class Lifecycle:
                 )
                 if result["exit_code"] != 0:
                     # The lab is rolled back with its slot: what the guest said is the only trace left.
-                    raise RuntimeError(provision_failure(result, node.get("name")))
+                    raise ProvisionFailed(result, node.get("name"))
         # A stop powers the nodes off; what was just written in the guest (the console unit, the network set
         # up by the first provisioning) must be on its disk before the node counts as ready.
         if qga_needed and not routeros and await self.guest_family(node["node_id"]) == "posix":
             result = await self.qga.exec(node["node_id"], "sync", timeout=60, priority=Priority.LIFECYCLE)
             if result["exit_code"] != 0:
-                raise RuntimeError(provision_failure(result, node.get("name")))
+                raise ProvisionFailed(result, node.get("name"))
 
     async def run(self, op, lab):
         pid = lab["project_id"]
@@ -1042,6 +1061,9 @@ class Lifecycle:
         except Exception as exc:  # noqa: BLE001 - persist failures at the background-task boundary.
             code = exc.code if isinstance(exc, LabError) else type(exc).__name__
             error = {"code": code, "message": str(exc)}
+            if isinstance(exc, ProvisionFailed):
+                # The code stays what it was before `output` (a RuntimeError): only the field is new.
+                error.update(code="RuntimeError", output=exc.output)
             self.update(lab, "FAILED", "operation_failed", error=error)
             op.update(status="FAILED", error=error)
         finally:

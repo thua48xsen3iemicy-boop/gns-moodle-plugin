@@ -1367,6 +1367,13 @@ QGA `guest-get-osinfo` → `id: "routeros"` (CHR 7.25.1: `name: "RouterOS"`, `va
   уже применены;
 - `POST …/serial/enable` — `409`.
 
+🆕 **Вывод упавшей команды преднастройки** (слот 0.32.0). Команда `provisioning[]` QEMU-ноды вышла с ненулевым кодом — у
+ошибки операции `deploy` (и у `error` лабы) кроме `code` (`RuntimeError`, как раньше) и `message` (`Mandatory provisioning
+command failed (exit N) on node X: <последняя строка stderr>`) есть `output`: `{"stdout": "…", "stderr": "…"}` — конец
+каждого потока команды, не больше 4000 символов, как его отдал гость (у RouterOS — `stdout` без `\r`, в `stderr` последняя
+строка вывода). Лаба откатывается вместе со слотом, и других следов команды не остаётся. У остальных сбоев `output` нет;
+старый слот его не шлёт.
+
 🆕 **Оболочка `qga/exec`** (слот 0.27.0, возможность `exec-shell`, просьба `SLOT_REQUESTS.md` §9). До неё слот запускал `command` скриптом RouterOS
 у семейства `routeros` и через `/bin/sh -c` у всех остальных, в том числе у Windows. Со `exec-shell`: у семейства `windows` —
 PowerShell (`-NoProfile -NonInteractive -EncodedCommand`, как коллекторы §4.6); необязательное поле запроса `shell` (`sh` ·
