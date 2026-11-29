@@ -1067,7 +1067,8 @@ class Orchestrator:
                 if labsetup.MARKER in text and s["lab_def"]:
                     # A step of the teacher's setup failed (its wrapper put the marker last in stderr): the same lab
                     # fails the same way again, so not SLOT_OPERATION_FAILED, which invites a retry.
-                    failed = labsetup.failure(text, (await self.store.workspace(s["workspace_id"]))["definition"])
+                    failed = labsetup.failure(text, (await self.store.workspace(s["workspace_id"]))["definition"],
+                                              err.get("output"))
                     if failed is not None:
                         raise Failure(SETUP_MESSAGE, "SETUP_FAILED", slot_state="free",
                                       source={"error": err, "operation_id": str(call["operation_id"])},

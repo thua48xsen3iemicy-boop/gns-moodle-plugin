@@ -13,6 +13,7 @@ text (`provision_failure` of the slot, cut to 200 characters), so the manager wr
     gns3lab-setup <id> exit <code>: <the last non-empty stderr line of the step>
 
 and failure() finds it in the slot's error: SETUP_FAILED with `setup_error` instead of a retryable SLOT_OPERATION_FAILED.
+Slot 0.32.0 adds `error.output`, the ends of stdout and stderr of the failed command: `setup_error.output` (output_of()).
 Stage 2 (a report of every command from the slot) makes the wrapper unnecessary.
 """
 
@@ -40,6 +41,10 @@ CONFIG_RE = re.compile(r"[\x20-\x7e\n]*")  # Printable ASCII and line feeds: wha
 MARKER = "gns3lab-setup"
 MESSAGE_CHARS = 100  # Of the step's stderr line in the marker: the marker stays within the slot's 200 characters
 # The marker in the error text of the slot: "... on node SRV1: gns3lab-setup web exit 100: E: Unable to locate ..."
+OUTPUT_CHARS = 4000  # Of each stream in `setup_error.output`: what the slot keeps (PROVISION_OUTPUT_LIMIT)
+# Escape sequences of terminals (colours of apt, cursor moves) and the other control characters but tab and line feed.
+ESCAPE_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_])")
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 MARKER_RE = re.compile(r"\bgns3lab-setup ([a-z0-9][a-z0-9_-]{0,31}) exit (-?\d{1,6})(?::[ ]?(.*))?")
 
 EOFS = "GHIJKLMNOPQRSTUVWXYZ"  # Ends of the here-document of the sh wrapper
@@ -258,9 +263,30 @@ def total_timeout(definition: dict) -> int:
     return sum(step.get("timeout", 0) for step in definition.get("setup") or [] if "run" in step)
 
 
-def failure(text: str, definition: dict | None):
+def output_of(output) -> dict | None:
+    """`setup_error.output` from `error.output` of the slot: {"stdout", "stderr"} as plain text, else None.
+
+    Terminal escapes and control characters go (a carriage return of a progress line ends a line), each stream keeps its
+    last OUTPUT_CHARS characters, and the marker line of the wrapper at the end of a stream goes: `message` says it.
+    A slot older than 0.32.0 sends no output: None, and `setup_error` has no `output`.
+    """
+    if not isinstance(output, dict):
+        return None
+    out = {}
+    for name in ("stdout", "stderr"):
+        text = output.get(name)
+        text = text if isinstance(text, str) else ""
+        text = CONTROL_RE.sub("", ESCAPE_RE.sub("", text.replace("\r\n", "\n").replace("\r", "\n")))
+        lines = text.rstrip("\n").split("\n")
+        if MARKER_RE.match(lines[-1]):  # sh: the last line of stderr; RouterOS: of stdout too (its `:error`)
+            text = "\n".join(lines[:-1]).rstrip("\n") + ("\n" if len(lines) > 1 else "")
+        out[name] = text[-OUTPUT_CHARS:]
+    return out if any(text.strip() for text in out.values()) else None
+
+
+def failure(text: str, definition: dict | None, output=None):
     """`setup_error` of a failed operation of the slot whose error text carries the marker of a step of this lab,
-    else None: {"step", "node", "exit_code", "message"}."""
+    else None: {"step", "node", "exit_code", "message"} and, from `error.output` of the slot (0.32.0), "output"."""
     found = None
     for found in MARKER_RE.finditer(text or ""):
         pass
@@ -269,8 +295,12 @@ def failure(text: str, definition: dict | None):
     step = next((s for s in definition.get("setup") or [] if s["id"] == found[1] and "run" in s), None)
     if step is None:
         return None
-    return {"step": step["id"], "node": step["node"], "exit_code": int(found[2]),
-            "message": (found[3] or "").strip()[:MESSAGE_CHARS].strip()}
+    failed = {"step": step["id"], "node": step["node"], "exit_code": int(found[2]),
+              "message": (found[3] or "").strip()[:MESSAGE_CHARS].strip()}
+    shown = output_of(output)
+    if shown is not None:
+        failed["output"] = shown
+    return failed
 
 
 def prompt_fingerprint() -> dict:

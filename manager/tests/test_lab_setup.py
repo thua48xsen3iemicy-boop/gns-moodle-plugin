@@ -305,6 +305,25 @@ def test_the_sh_wrapper_keeps_the_exit_code_and_ends_stderr_with_the_marker(sh):
     assert quiet.returncode == 1 and quiet.stderr.splitlines()[-1] == "gns3lab-setup q exit 1: "
 
 
+def test_the_output_of_a_failed_step_is_plain_text_without_the_marker():
+    definition = check(lab_with(STEPS), ALL_IMAGES, ALL).definition
+    text = "Mandatory provisioning command failed (exit 100) on node PC1: gns3lab-setup web exit 100: E: no nginx"
+    output = {"stdout": "\x1b[33mReading package lists...\x1b[0m\r\nGet:1 10%\rGet:1 100%\n\x07Done\x00\n",
+              "stderr": "E: Unable to locate package nginx\nE: no nginx\n\ngns3lab-setup web exit 100: E: no nginx"}
+    assert labsetup.failure(text, definition, output)["output"] == {
+        "stdout": "Reading package lists...\nGet:1 10%\nGet:1 100%\nDone\n",
+        "stderr": "E: Unable to locate package nginx\nE: no nginx\n"}
+    # RouterOS writes its `:error` to the output: the slot copies that last line into stderr
+    routeros = labsetup.output_of({"stdout": "R1\ngns3lab-setup web exit 1: no such item\n",
+                                   "stderr": "gns3lab-setup web exit 1: no such item"})
+    assert routeros == {"stdout": "R1\n", "stderr": ""}
+    # Nothing but the marker, nothing at all, a slot older than 0.32.0 or a broken field: no output
+    for output in ({"stdout": "", "stderr": "\ngns3lab-setup web exit 1: x"}, {}, None, "text", {"stdout": 5}):
+        assert "output" not in labsetup.failure(text, definition, output)
+    long = labsetup.output_of({"stdout": "x" * 5000 + "end", "stderr": None})
+    assert long == {"stdout": "x" * (labsetup.OUTPUT_CHARS - 3) + "end", "stderr": ""}
+
+
 def test_failure_needs_a_step_of_this_lab():
     definition = check(lab_with(STEPS), ALL_IMAGES, ALL).definition
     assert labsetup.failure("...: gns3lab-setup nope exit 3: x", definition) is None
@@ -337,7 +356,9 @@ async def test_a_failed_step_fails_the_session_with_setup_failed(tmp_path, dsn):
     async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
         env.slots[201].fail_next = {"code": "RuntimeError", "message": (
             "Mandatory provisioning command failed (exit 100) on node PC1: "
-            "gns3lab-setup web exit 100: E: Unable to locate package nginx")}
+            "gns3lab-setup web exit 100: E: Unable to locate package nginx"), "output": {
+            "stdout": "Reading package lists...\n",
+            "stderr": "E: Unable to locate package nginx\n\ngns3lab-setup web exit 100: E: Unable to locate package nginx"}}
         r = await start_def(env, lab=SESSION_LAB)
         assert r.status_code == 201, r.text
         sid = r.json()["session_id"]
@@ -346,7 +367,9 @@ async def test_a_failed_step_fails_the_session_with_setup_failed(tmp_path, dsn):
         assert s["status"] == "failed"
         assert s["error"] == {"code": "SETUP_FAILED", "retryable": False}
         assert s["setup_error"] == {"step": "web", "node": "PC1", "exit_code": 100,
-                                    "message": "E: Unable to locate package nginx"}
+                                    "message": "E: Unable to locate package nginx",
+                                    "output": {"stdout": "Reading package lists...\n",
+                                               "stderr": "E: Unable to locate package nginx\n"}}
         assert "Сообщите преподавателю" in s["status_message"] and "nginx" not in s["status_message"]
         assert (await env.services.store.slot(201))["state"] == "free"  # The lab's fault, not the slot's
 
