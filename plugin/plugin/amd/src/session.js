@@ -48,7 +48,7 @@ export const STRING_KEYS = [
     'status_failed', 'timeleft', 'startlab', 'startagain', 'stoplab', 'managernotconfigured', 'labnotready',
     'failedretry', 'failedadmin', 'stopconfirmtitle', 'stopconfirm', 'stopconfirmkept', 'conflictlink',
     'maintenanceannounced', 'maintenanceactive', 'maintenancenote', 'slotvmid', 'failed_setup', 'setupfailed_detail',
-    'setupfailed_nomessage', 'setupoutput', 'setupoutput_title', 'setupoutput_note', 'setupoutput_close',
+    'setupfailed_nomessage', 'setupdebug_detail', 'setupdebug_nomessage', 'setupoutput', 'setupoutput_title', 'setupoutput_note', 'setupoutput_close',
     ...STAGES.map(stage => 'stage_' + stage),
 ];
 
@@ -245,7 +245,8 @@ export class Session {
 
         const live = session && !['stopped', 'failed'].includes(status);
         this.renderSlot(live ? session.slotvmid : 0);
-        this.renderSetupError(status === 'failed' ? session.setuperror : null);
+        // A failed setup step: of a failed lab, or of an authoring run kept running for debugging (stage setup_debug).
+        this.renderSetupError(['failed', 'running'].includes(status) ? session.setuperror || null : null, status === 'running');
         const retry = status === 'failed' && session.errorretryable;
         this.startBtn.textContent = retry ? this.strings.startagain : this.strings.startlab;
         this.startBtn.hidden = !state.canuse || !!live;
@@ -261,12 +262,15 @@ export class Session {
      * the lab and to an observer; the student sees the general text of SETUP_FAILED. The line is the guest's: text only.
      *
      * @param {object|null} err {step, node, exitcode, message, stdout, stderr} or null
+     * @param {boolean} debug the lab runs on for debugging (manager CONTRACTS §2.8, stage setup_debug)
      */
-    renderSetupError(err) {
+    renderSetupError(err, debug = false) {
         if (!this.setupEl) {
             return;
         }
-        const text = !err ? '' : this.setupText(err.message ? 'setupfailed_detail' : 'setupfailed_nomessage', err);
+        const key = (debug ? 'setupdebug' : 'setupfailed') + (err && err.message ? '_detail' : '_nomessage');
+        const text = !err ? '' : this.setupText(key, err);
+        this.setupEl.classList.toggle('debug', !!(err && debug));
         this.setupEl.textContent = text;
         this.setupEl.hidden = !text;
         this.setupError = err || null;

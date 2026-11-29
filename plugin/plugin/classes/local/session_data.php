@@ -154,7 +154,8 @@ class session_data {
     }
 
     /**
-     * The failed setup step of a session (manager CONTRACTS §2.3, only with SETUP_FAILED) as ['setuperror' => …].
+     * The failed setup step of a session (manager CONTRACTS §2.3) as ['setuperror' => …]: of a session failed with
+     * SETUP_FAILED, or of an authoring run the manager keeps running for debugging (stage setup_debug, §2.8).
      *
      * @param \stdClass $session session from manager_client
      * @return array empty unless the session failed in a setup step
@@ -162,10 +163,9 @@ class session_data {
     public static function setup_error(\stdClass $session): array {
         $error = $session->error ?? null;
         $setup = $session->setup_error ?? null;
-        if (
-            $session->status !== 'failed' || !$error instanceof \stdClass || ($error->code ?? null) !== 'SETUP_FAILED'
-            || !$setup instanceof \stdClass || !is_string($setup->step ?? null)
-        ) {
+        $failed = $session->status === 'failed' && $error instanceof \stdClass && ($error->code ?? null) === 'SETUP_FAILED';
+        $debug = $session->status === 'running' && ($session->stage ?? null) === 'setup_debug';
+        if (!($failed || $debug) || !$setup instanceof \stdClass || !is_string($setup->step ?? null)) {
             return [];
         }
         return ['setuperror' => [
