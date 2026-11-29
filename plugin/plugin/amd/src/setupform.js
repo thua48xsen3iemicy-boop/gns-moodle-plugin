@@ -162,9 +162,10 @@ export const answerSteps = raw => {
  * @param {Object} o the host: esc, str and S (strings), get() (the steps, a list) and set(list) (one undoable change),
  *     lab() with nodes [{name, image, kind, category, guest, os, uplink, uplink_port, random_ifnames, ports}], links
  *     [{a, b}] (ends {node, adapter, port}) and segments of the definition (labprompt.js promptLab), editable (the lab
- *     manager has `lab-setup`), prompt (text of prompts/setup.<lang>.md or ""), validate(list) giving a promise of the manager's problems of the lab with these steps, problems() (the
- *     manager's problems of the last check of the lab, {path, code, message}), fieldError(text) (used only when the
- *     block is not in root), root (where the block and the window of the prompt are)
+ *     manager has `lab-setup`), prompt (text of prompts/setup.<lang>.md or ""), validate(list) giving a promise of the
+ *     manager's problems of the lab with these steps, problems() (the manager's problems of the last check of the lab,
+ *     {path, code, message}), fieldError(text) (used only when the block is not in root), root (where the block and the
+ *     window of the prompt are)
  * @return {{html: Function, change: Function, action: Function, fix: Function}} the HTML of the block, a change of one
  *     of its fields and a click on one of its buttons (both true when the block took it), and the window that fixes one
  *     step that failed in an authoring run (false when the lab has no such step)

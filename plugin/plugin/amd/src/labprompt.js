@@ -15,8 +15,9 @@
 
 /**
  * The lab as the prompts for a neural network tell it ([[LAB]] of prompts/checks.*.md and prompts/setup.*.md): every device
- * with its system (and `internet: true` on the provider of the lab) and the interfaces it is cabled by, each with its peer, its segment and address, and its name in the
- * guest where the name is known; then the segments with their planned addresses.
+ * with its system (and `internet: true` on the provider of the lab) and the interfaces it is cabled by, each with its
+ * peer, its segment and address, and its name in the guest where the name is known; then the segments with their planned
+ * addresses.
  *
  * Pure functions without DOM access. The checks block (checksform.js: lab editor and activity form) and the setup block
  * (setupform.js) give the same input, so both prompts describe a lab the same way.
@@ -107,7 +108,8 @@ export const promptLab = (lab, extra = () => ({})) => {
   /* the segments with the addresses the lab manager gives (segments.js plan), and the segment of every member port */
   const inSegment = new Map();
   const segments = (Array.isArray(lab.segments) ? lab.segments : []).filter(g => g && typeof g === "object").map(g => {
-    const subnet = g.subnet && typeof g.subnet === "object" ? g.subnet.fixed || null : (typeof g.subnet === "string" ? g.subnet : null);
+    const subnet = g.subnet && typeof g.subnet === "object" ? g.subnet.fixed || null
+      : (typeof g.subnet === "string" ? g.subnet : null);
     const net = parseSubnet(subnet);
     const members = (Array.isArray(g.members) ? g.members : []).filter(isEnd);
     const gateway = isEnd(g.gateway) ? g.gateway : null;
