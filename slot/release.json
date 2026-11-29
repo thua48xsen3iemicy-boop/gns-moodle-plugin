@@ -1,10 +1,10 @@
 {
-  "version": "0.31.2",
-  "build_id": "sha256:73b0ac0b05abe44ff4c4c31b11f53564acf8d70abeba4b714576209b166f6b54",
+  "version": "0.31.3",
+  "build_id": "sha256:743bfa89a890040492e3593f429a4ff1c71bd70cd4353cf484a9ac23ed8d7775",
   "files": {
     "AGENTS.md": "2022c85b1d62f4815d4daad8618bee150d40e1d16e095943d0867b14052cb068",
     "CLAUDE.md": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49",
-    "README.md": "b59b896bfcead2ba9709a6ff1d635de6533427a21924a31960ca7f766618ada3",
+    "README.md": "e3612321a7ccc82fb6081bf704b5c593114b948020bbf7e0762b1760f40ec65e",
     "api/__init__.py": "b61bb532c208db9570b32a1b4903291e1cb21600ea4bd89c101ca995f7ec324d",
     "api/auth.py": "a556ee58be1167f5597ede11b30797c15b6c268372c3c12e11df50ad81816628",
     "api/carrier.py": "672f3ecfb27386af60d17d50a044e191996a24ecb69b2fb410dfdcb548e6dc4d",
@@ -19,7 +19,7 @@
     "api/iso.py": "52ff1a80cc8bd0c9da863b323999e3c212c160606b60ee7918073336aa0c7919",
     "api/l1.py": "2b881f339d227e77d559fd4e68f9af5c9ed07dc7dac602671268c6b3702a4acd",
     "api/labs.py": "c91764647fe7c938ae2f116a77859c61735fe4a3c8b25c456220bb4780fa1d23",
-    "api/lifecycle.py": "a99f66ef097edab0de5f595c1dc65867c8b1d42f4fc2108013782ca3a6f320f5",
+    "api/lifecycle.py": "c1e55585e2202728db5b569fd20c3b37ac6f40192dbf78e2750b6ff02e758c2f",
     "api/lines.py": "a3b4232674107049e8230a571d8b818c7f25a2a362a5d35ead14aa372d152964",
     "api/linux_facts.py": "75dc6bb4fa02509257d925f09cc4a017da38e798bd676be6a49196e179c46c9b",
     "api/models.py": "f26f49a02056b27596d78560a03917edc2508129591bb13c013b1c61c417e0ae",
@@ -31,7 +31,7 @@
     "examples/cisco-3x2.json": "c96f71ffb6f753998dc7bf0fbf9f5517e51a613df839f51e2cc09d167903aeab",
     "lab-slot.service": "6d4af7568b72bd18abf137d0c2659c53e39ec2433544e35a0087c382d4bfa754",
     "main.py": "abb867ca32c11592b7aa9579467ff7a7b2ef9a0e968bd9981e11f9f44e9246d8",
-    "release.py": "031f8870384154f24f3e47ce11e121556b91f05e4dd2a199d5532ab1549bf657",
+    "release.py": "af90d26fa80b71211e0c133140baef55ab93ddacf02976ec72e6ed326de36297",
     "requirements.txt": "4c096559578f14792cece3b25e61ae0df1d3589b75016be731a3dd9553994e4b",
     "run.py": "5f0776bd540d202c4b751011f438b331ca5e90aad245057b31a48c2e8242c92c",
     "slot.env.example": "a33300e20f4b1ee561260f1c22ecfc0e28a3efb817c260d95ae094526b4e10b7",
@@ -60,7 +60,7 @@
     "tests/test_slot.py": "c8fd90d90050e2827c63eee8a76f1a399b5cd8eaa0e8c526065ef671ad594e79",
     "tests/test_student_state.py": "df830da5ebf588f9b7d4548dcde03b472332ee71e5261d8e264be58044ddf546",
     "tests/test_uplink.py": "f421d9c2abafaab5efc50982725328a76f170684c1e58389f28c747c2a99a107",
-    "tests/test_vnc.py": "5bc9e8ec52ed3ea2e7699fa5c21757b0f7a5e2d17b8945e3b000b2e688b1c26c",
+    "tests/test_vnc.py": "57bfe6b1b98b3b1989750d78bd0e8a8e983b7828be823307056ce72b5d6a5413",
     "tests/test_winsize.py": "81f248a2aeeb6f673d91de81913560300fa0295cf90f7f428a8c772b259f2de3",
     "tools/check_slot.py": "5dda7eacaf6816872080168e0196c8bed4a779a073987a3ec4999b6d18b4476a"
   }

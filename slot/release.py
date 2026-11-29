@@ -10,7 +10,7 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
-VERSION = "0.31.2"
+VERSION = "0.31.3"
 ROOT = Path(__file__).resolve().parent
 
 
