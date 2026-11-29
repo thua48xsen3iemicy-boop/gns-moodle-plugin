@@ -116,16 +116,21 @@ const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stu
         check('the prompt is the setup prompt without its leading comments and marks',
             /Ты помогаешь преподавателю подготовить лабораторную работу/.test(prompt) && !/<!--/.test(prompt)
             && !/\[\[(LAB|SETUP|TASK)\]\]/.test(prompt), prompt.slice(0, 200));
-        const lab = JSON.parse(prompt.slice(prompt.indexOf('## Лаба') + 7, prompt.indexOf('## Уже есть')).trim());
+        const lab = JSON.parse(prompt.slice(prompt.indexOf('\n{', prompt.indexOf('## Лаба')), prompt.indexOf('## Уже есть')).trim());
         const node = name => lab.nodes.find(n => n.name === name) || {};
         check('[[LAB]]: a Debian takes "run" in sh, IOL and VPCS take "config", the ISP takes nothing',
             node('PC1').step === 'run' && node('PC1').shell === 'sh' && node('R1').step === 'config'
             && node('PC3').step === 'config' && node('ISP1').step === null && !('shell' in node('R1')), JSON.stringify(lab.nodes));
-        check('[[LAB]]: links by ports and the segment with its planned addresses',
-            lab.links.some(l => l.join('|') === 'SW1 Ethernet0|PC1 Ethernet0')
+        const pc3 = node('PC3').interfaces || [];
+        check('[[LAB]]: interfaces with their peers and the segment with its planned addresses',
+            (node('PC1').interfaces || []).some(i => i.port === 'Ethernet0' && i.peer === 'SW1 Ethernet0')
+            && pc3.some(i => i.segment === 'LAN1' && i.address === '192.168.10.20/24')
             && lab.segments[0].name === 'LAN1' && lab.segments[0].gateway.ip === '192.168.10.254/24'
             && lab.segments[0].members.some(m => m.port === 'PC3 Ethernet0' && m.ip === '192.168.10.20/24'),
-        JSON.stringify(lab.segments));
+        JSON.stringify(lab.segments) + ' ' + JSON.stringify(pc3));
+        check('[[LAB]]: the system of a device from the image catalog, the provider without its external port',
+            node('PC1').os?.name === 'Debian 12 (bookworm)' && node('R1').os?.family === 'ios'
+            && (node('ISP1').interfaces || []).every(i => i.adapter !== 0), JSON.stringify([node('PC1').os, node('ISP1')]));
         check('[[SETUP]] has the steps of the lab, [[TASK]] the task', /"id": "web"/.test(prompt)
             && /на R1 OSPF area 0, на PC3 DNS 10\.0\.0\.53/.test(prompt));
 

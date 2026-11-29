@@ -29,6 +29,7 @@
  */
 
 import {answerJSON, open as openWindow} from 'mod_gns3lab/promptwindow';
+import {familyOf, promptLab as labForPrompt, shellOf} from 'mod_gns3lab/labprompt';
 
 /** Limits of the setup (CONTRACTS §2.6): steps, title length, bytes of `run`, timeout of a step and of all of them. */
 export const LIMITS = {steps: 30, title: 120, runBytes: 8000, timeout: 120, timeoutDefault: 60, timeoutTotal: 600};
@@ -43,22 +44,24 @@ const isObject = v => !!v && typeof v === "object" && !Array.isArray(v);
 const bytes = text => new TextEncoder().encode(String(text)).length;
 
 /**
- * What a device of the lab takes as a step: `run` (QEMU with a guest agent, not the external connection), `config` (IOL
- * and VPCS) or "" (none). The lab manager checks it again: a QEMU image without a guest agent says so there.
+ * What a device of the lab takes as a step: `run` (QEMU with a guest agent, not the external connection, not Windows:
+ * the lab manager runs no PowerShell steps yet), `config` (IOL and VPCS) or "" (none). The lab manager checks it again:
+ * a QEMU image without a guest agent says so there.
  *
- * @param {Object|null} node device {kind, uplink}
+ * @param {Object|null} node device {kind, uplink, os}
  * @return {string}
  */
-export const stepKind = node => !node ? "" : node.kind === "qemu" ? (node.uplink ? "" : "run")
+export const stepKind = node => !node ? "" : node.kind === "qemu" ? (node.uplink || familyOf(node) === "windows" ? "" : "run")
   : node.kind === "iou" || node.kind === "vpcs" ? "config" : "";
 
 /**
- * The shell of a `run` step on a device: RouterOS for a MikroTik guest, else `sh` (the slot runs /bin/sh).
+ * The shell of a `run` step on a device: RouterOS for a MikroTik guest, PowerShell for Windows (the `os` of its image),
+ * else `sh` (the slot runs /bin/sh).
  *
- * @param {Object|null} node device {guest}
+ * @param {Object|null} node device {kind, guest, os}
  * @return {string}
  */
-export const familyShell = node => node && node.guest === "routeros" ? "routeros" : "sh";
+export const familyShell = node => shellOf(node);
 
 /**
  * The problems of a list of steps the editor sees without the lab manager (docs/lab-setup/README.md §4).
@@ -157,9 +160,9 @@ export const answerSteps = raw => {
  * The block for the lab editor.
  *
  * @param {Object} o the host: esc, str and S (strings), get() (the steps, a list) and set(list) (one undoable change),
- *     lab() with nodes [{name, image, kind, category, guest, uplink}], links [[end, end]] and segments (with the
- *     addresses of their plan), editable (the lab manager has `lab-setup`), prompt (text of prompts/setup.<lang>.md or
- *     ""), validate(list) giving a promise of the manager's problems of the lab with these steps, problems() (the
+ *     lab() with nodes [{name, image, kind, category, guest, os, uplink, uplink_port, random_ifnames, ports}], links
+ *     [{a, b}] (ends {node, adapter, port}) and segments of the definition (labprompt.js promptLab), editable (the lab
+ *     manager has `lab-setup`), prompt (text of prompts/setup.<lang>.md or ""), validate(list) giving a promise of the manager's problems of the lab with these steps, problems() (the
  *     manager's problems of the last check of the lab, {path, code, message}), fieldError(text) (used only when the
  *     block is not in root), root (where the block and the window of the prompt are)
  * @return {{html: Function, change: Function, action: Function, fix: Function}} the HTML of the block, a change of one
@@ -176,26 +179,13 @@ export const create = o => {
   const open = {manual: false, json: false};
 
   /* ---------- the prompt ---------- */
+  /* the devices with their systems, what a step is on them and their cabled interfaces, the segments with addresses */
   const labJSON = () => {
     const ctx = o.lab() || {};
-    const lab = {
-      nodes: nodes().map(n => {
-        const kind = stepKind(n);
-        const out = {name: n.name, image: n.image || "", kind: n.kind || "", category: n.category || "", step: kind || null};
-        if (kind === "run") {
-          out.shell = familyShell(n);
-          out.os = out.shell === "routeros" ? "MikroTik RouterOS" : "Linux";
-        } else if (kind === "config") {
-          out.os = n.kind === "iou" ? "Cisco IOS (IOL)" : "VPCS";
-        }
-        return out;
-      }),
-      links: Array.isArray(ctx.links) ? ctx.links : [],
-    };
-    if (Array.isArray(ctx.segments) && ctx.segments.length) {
-      lab.segments = ctx.segments;
-    }
-    return JSON.stringify(lab, null, 2);
+    return JSON.stringify(labForPrompt(ctx, n => {
+      const kind = stepKind(n);
+      return kind === "run" ? {step: kind, shell: familyShell(n)} : {step: kind || null};
+    }), null, 2);
   };
   const promptText = (task, list = steps()) => String(o.prompt).replace("[[LAB]]", () => labJSON())
     .replace("[[SETUP]]", () => (list.length ? JSON.stringify({setup: list}, null, 2) : str("ed_setup_prompt_nosetup")))

@@ -83,6 +83,20 @@ class get_checks_lab extends external_api {
     }
 
     /**
+     * An end of a link.
+     *
+     * @param string $desc which end
+     * @return external_single_structure
+     */
+    protected static function end(string $desc): external_single_structure {
+        return new external_single_structure([
+            'node' => new external_value(PARAM_TEXT, 'Node name'),
+            'adapter' => new external_value(PARAM_INT, 'Adapter'),
+            'port' => new external_value(PARAM_INT, 'Port of the adapter'),
+        ], $desc);
+    }
+
+    /**
      * Result.
      *
      * @return external_single_structure
@@ -97,10 +111,25 @@ class get_checks_lab extends external_api {
                 'kind' => new external_value(PARAM_ALPHANUMEXT, 'Node kind'),
                 'category' => new external_value(PARAM_ALPHANUMEXT, 'Image category'),
                 'scripts' => new external_value(PARAM_BOOL, 'A teacher\'s script may run on it'),
+                'os' => new external_single_structure([
+                    'family' => new external_value(PARAM_ALPHA, 'Family of the system, empty when unknown'),
+                    'name' => new external_value(PARAM_TEXT, 'Name of the system, may be empty'),
+                ], 'System of the image (manager CONTRACTS 2.6)', VALUE_DEFAULT, ['family' => '', 'name' => '']),
+                'guest' => new external_value(PARAM_ALPHA, 'Guest the lab manager names (routeros), may be empty',
+                    VALUE_DEFAULT, ''),
+                'uplink' => new external_value(PARAM_INT, 'Adapter of the external port', VALUE_DEFAULT, null,
+                    NULL_ALLOWED),
+                'randomifnames' => new external_value(PARAM_BOOL, 'Random interface names in the guest', VALUE_DEFAULT,
+                    false),
+                'ports' => new external_multiple_structure(new external_single_structure([
+                    'adapter' => new external_value(PARAM_INT, 'Adapter'),
+                    'port' => new external_value(PARAM_INT, 'Port of the adapter'),
+                    'name' => new external_value(PARAM_TEXT, 'Port name of GNS3'),
+                ]), 'Ports of the device', VALUE_DEFAULT, []),
             ])),
             'links' => new external_multiple_structure(new external_single_structure([
-                'a' => new external_value(PARAM_TEXT, 'One end: node and port'),
-                'b' => new external_value(PARAM_TEXT, 'Other end: node and port'),
+                'a' => self::end('One end'),
+                'b' => self::end('Other end'),
             ])),
             'segments' => new external_value(PARAM_RAW, 'Segments of the lab as JSON'),
             'labchecks' => new external_value(PARAM_RAW, 'Checks the lab carries itself as JSON, empty for none'),

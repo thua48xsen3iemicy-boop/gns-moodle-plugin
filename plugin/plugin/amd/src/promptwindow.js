@@ -72,40 +72,44 @@ export const open = o => {
   const esc = o.esc, t = o.t, memo = o.memo;
   const actions = o.actions || [];
   const dialog = document.createElement("dialog");
-  dialog.className = "ed-prompt-dialog";
+  /* Moodle's own controls (Bootstrap: nav-tabs, btn, form-control, btn-close): the window opens in the lab editor and in
+     the activity form, where nothing of the editor is styled (styles.css .gns3lab-prompt) */
+  dialog.className = "ed-prompt-dialog gns3lab-prompt";
   dialog.setAttribute("aria-label", t(""));
   dialog.innerHTML = `<div class="ed-prompt-head">
-      <div class="ed-prompt-tabs" role="tablist">
-        <button type="button" role="tab" data-prompt-tab="prompt">${esc(t("_tab_prompt"))}</button>
-        <button type="button" role="tab" data-prompt-tab="answer">${esc(t("_tab_answer"))}</button>
-      </div>
-      <button type="button" class="gbtn" data-cancel>${esc(t("_close"))}</button>
+      <ul class="nav nav-tabs ed-prompt-tabs" role="tablist">
+        <li class="nav-item" role="presentation"><button type="button" class="nav-link" role="tab"
+          data-prompt-tab="prompt">${esc(t("_tab_prompt"))}</button></li>
+        <li class="nav-item" role="presentation"><button type="button" class="nav-link" role="tab"
+          data-prompt-tab="answer">${esc(t("_tab_answer"))}</button></li>
+      </ul>
+      <button type="button" class="btn-close" data-cancel title="${esc(t("_close"))}" aria-label="${esc(t("_close"))}"></button>
     </div>
     <section class="ed-prompt-pane" data-pane="prompt">
-      ${o.note ? `<p class="ed-prompt-note" data-prompt-note role="status">${esc(o.note)}</p>` : ""}
-      <p class="muted">${esc(t("_help"))}</p>
-      <label>${esc(t("_task"))}<textarea data-prompt-task rows="3"
-        placeholder="${esc(t("_task_placeholder"))}"></textarea></label>
-      <label class="grow">${esc(t("_text"))}<textarea data-prompt-text class="mono" readonly
-        spellcheck="false"></textarea></label>
-      <div class="ed-prompt-actions"><button class="gbtn primary" type="button" data-prompt-copy>${
-        esc(t("_copy"))}</button><span data-prompt-copied role="status"></span>
-        <button class="gbtn" type="button" data-prompt-tab="answer">${esc(t("_next"))}</button></div>
+      ${o.note ? `<p class="alert alert-warning ed-prompt-note" data-prompt-note role="status">${esc(o.note)}</p>` : ""}
+      <p class="text-muted">${esc(t("_help"))}</p>
+      <label class="ed-prompt-field"><span class="form-label">${esc(t("_task"))}</span><textarea data-prompt-task
+        class="form-control" rows="3" placeholder="${esc(t("_task_placeholder"))}"></textarea></label>
+      <label class="ed-prompt-field grow"><span class="form-label">${esc(t("_text"))}</span><textarea data-prompt-text
+        class="form-control font-monospace" readonly spellcheck="false"></textarea></label>
+      <div class="ed-prompt-actions"><button class="btn btn-primary" type="button" data-prompt-copy>${
+        esc(t("_copy"))}</button><span class="text-muted small" data-prompt-copied role="status"></span>
+        <button class="btn btn-secondary ms-auto" type="button" data-prompt-tab="answer">${esc(t("_next"))}</button></div>
     </section>
     <section class="ed-prompt-pane" data-pane="answer" hidden>
       <div class="ed-prompt-split">
-        <label class="grow">${esc(t("_answer"))}<textarea data-prompt-answer class="mono"
-          spellcheck="false" placeholder="${esc(t("_answer_placeholder"))}"></textarea></label>
-        <div class="ed-ans-review"><h3>${esc(t("_review"))}</h3>
-          <p data-answer-status role="status"></p><div data-answer-list></div></div>
+        <label class="ed-prompt-field grow"><span class="form-label">${esc(t("_answer"))}</span><textarea data-prompt-answer
+          class="form-control font-monospace" spellcheck="false" placeholder="${esc(t("_answer_placeholder"))}"></textarea></label>
+        <div class="ed-prompt-field grow"><span class="form-label">${esc(t("_review"))}</span>
+          <div class="ed-ans-review"><p class="text-muted" data-answer-status role="status"></p><div data-answer-list></div></div></div>
       </div>
+      <p class="alert alert-warning mb-0" data-prompt-blocked role="status" hidden></p>
       <div class="ed-prompt-actions">
-        <button class="gbtn" type="button" data-prompt-validate disabled>${esc(t("_validate"))}</button>
-        ${actions.map(a => `<button class="gbtn${a.primary ? " primary" : ""}" type="button" data-prompt-apply="${
-          esc(a.name)}" disabled>${esc(a.label)}</button>`).join("")}
-        <span data-prompt-checked role="status"></span>
+        <button class="btn btn-secondary" type="button" data-prompt-validate disabled>${esc(t("_validate"))}</button>
+        <span class="text-muted small" data-prompt-checked role="status"></span>
+        <span class="ed-prompt-apply">${actions.map(a => `<button class="btn ${a.primary ? "btn-primary" : "btn-secondary"}"
+          type="button" data-prompt-apply="${esc(a.name)}" disabled>${esc(a.label)}</button>`).join("")}</span>
       </div>
-      <p class="muted" data-prompt-blocked role="status" hidden></p>
     </section>`;
   const $d = sel => dialog.querySelector(sel);
   const task = $d("[data-prompt-task]"), text = $d("[data-prompt-text]"), answer = $d("[data-prompt-answer]");
@@ -115,7 +119,10 @@ export const open = o => {
     dialog.querySelectorAll("[data-pane]").forEach(p => {
       p.hidden = p.dataset.pane !== name;
     });
-    dialog.querySelectorAll('[role="tab"]').forEach(b => b.setAttribute("aria-selected", String(b.dataset.promptTab === name)));
+    dialog.querySelectorAll('[role="tab"]').forEach(b => {
+      b.setAttribute("aria-selected", String(b.dataset.promptTab === name));
+      b.classList.toggle("active", b.dataset.promptTab === name);
+    });
     (name === "answer" ? answer : task).focus();
   };
   const fill = () => {

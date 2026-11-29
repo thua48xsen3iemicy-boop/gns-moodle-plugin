@@ -1,7 +1,8 @@
 <!-- gns3lab-setup-format: {"format": "gns3lab.lab/2", "field": "setup", "step_fields": ["config", "id", "node", "run", "shell", "timeout", "title"], "run": ["id", "node", "run", "shell", "timeout", "title"], "config": ["config", "id", "node", "title"], "kinds": {"run": "qemu with a guest agent", "config": ["iou", "vpcs"]}, "shells": ["sh", "routeros"], "limits": {"steps": 30, "title": 120, "run_bytes": 8000, "timeout": 120, "timeout_default": 60, "timeout_total": 600, "ios_config": 65536, "vpcs_script": 4096}} -->
 <!-- ЧЕРНОВИК. Текст ниже (после этих строк) показывается преподавателю в редакторе лабы (блок «Преднастрой», «Промпт для
      нейросети») и копируется в нейросеть. Текст пишется вместе с владельцем (docs/lab-setup/README.md §6a).
-     [[LAB]] — устройства (вид, ОС, оболочка, чем задаётся шаг), линии и сегменты лабы с адресами (JSON),
+     [[LAB]] — устройства (вид, ОС, оболочка, чем задаётся шаг, подключённые интерфейсы) и сегменты лабы с адресами
+     (JSON, mod_gns3lab/labprompt),
      [[SETUP]] — текущие шаги преднастроя, [[TASK]] — что настроить.
      Меняется формат поля setup (manager/docs/CONTRACTS.md §2.6) — поправь текст и строку gns3lab-setup-format выше:
      её сверяет тест manager/tests/test_setup_prompt.py. -->
@@ -17,7 +18,7 @@
 - "node" — имя устройства лабы. Только устройства, которые в описании лабы ниже могут нести шаг.
 - У Linux и MikroTik RouterOS (виртуальные машины с гостевым агентом):
   - "run" — скрипт. До 8000 байт. Выполняется от root. Linux — POSIX sh (/bin/sh, не bash), RouterOS — скрипт RouterOS;
-  - "shell" — "sh" (Linux) или "routeros" (MikroTik RouterOS). Укажи всегда, по образу устройства;
+  - "shell" — "sh" (Linux) или "routeros" (MikroTik RouterOS). Укажи всегда: "shell" устройства из описания лабы ниже;
   - "timeout" — секунды, 1…120, по умолчанию 60. Сумма по всем шагам — не больше 600.
 - У Cisco IOL (коммутаторы и маршрутизаторы) и VPCS:
   - "config" — строки: у IOL — строки startup-config, у VPCS — команды VPCS, по одной в строке. Только печатные символы
@@ -41,6 +42,24 @@
   и не роняй скрипт на неважных.
 
 ## Лаба
+
+Устройства лабы, у каждого:
+
+- "image" — образ; "os" — система: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other") и "name" — какая
+  именно; null — система неизвестна (скорее всего Linux);
+- "step" — чем на нём задаётся шаг: "run" (скрипт, с "shell" для него) или "config"; null — шагов на нём не бывает
+  (у Windows их пока нет);
+- "interfaces" — порты, подключённые кабелем или входящие в сегмент:
+  - "port" — порт в GNS3, "adapter" — номер сетевой карты устройства, с 0;
+  - "peer" — устройство и порт на другом конце кабеля (null — кабеля нет, порт только в сегменте);
+  - "segment" и "address" — сегмент и адрес интерфейса по плану сегмента;
+  - "guest" — имя интерфейса внутри устройства (IOS, RouterOS). Нет "guest" (Linux, Windows) — имя заранее неизвестно,
+    а с "random_ifnames": true оно случайное. Не пиши eth0 или ens3 наугад: найди интерфейс по "adapter" — адаптер N
+    это N-я (с 0) физическая сетевая карта по возрастанию MAC. В sh (подставь номер вместо N):
+    `IF=$(for p in /sys/class/net/*; do case $(readlink -f "$p") in */virtual/*) continue;; esac; [ "$(cat "$p/type")" = 1 ] && echo "$(cat "$p/address") ${p##*/}"; done | sort | sed -n "$((N + 1))p" | cut -d" " -f2)`
+
+"segments" — сегменты: подсеть, VLAN, шлюз, участники с адресами и кто их настраивает: система ("manager") или студент
+("student").
 
 [[LAB]]
 

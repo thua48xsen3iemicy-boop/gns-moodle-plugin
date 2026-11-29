@@ -65,6 +65,8 @@ docs/          SPEC.md и прочая документация
   запоминаются в браузере; проверка — `devtools/ui-harness/check_assignment.js`), `checks.js` (панель автопроверок: кнопка «Проверить», ход прогона, отчёт, прошлые прогоны, `docs/autochecks.md`),
   `checksform.js` (0.50.0: блок проверок `gns3lab.checks/1` — в форме активности `init`, в редакторе лаб `create`;
   `docs/autochecks.md` §12; проверка — `devtools/ui-harness/check_checksform.js`),
+  `labprompt.js` (0.54.0: лаба в промптах нейросети `[[LAB]]` — ОС и оболочка нод, подключённые интерфейсы с соседями,
+  сегментами и адресами, имена в госте; без DOM, проверка — `devtools/check_labprompt.mjs`),
   `promptwindow.js` (0.51.0: окно промпта для нейросети — вкладки, копирование, разбор ответа, карточки, «Проверить у
   менеджера»; общее у `checksform.js` и `setupform.js`), `setupform.js` (0.51.0: блок «Преднастрой» редактора лаб, шаги `setup`
   `lab/2` и окно «исправить шаг»; `docs/lab-setup.md`; проверка — `devtools/ui-harness/check_setup.js`),
@@ -82,7 +84,9 @@ docs/          SPEC.md и прочая документация
   кэш сессий лабы — `classes/local/activity_sessions.php`, прогноз преподавателя по фактам (0.37.0, §14) — `classes/local/forecasts.php`.
   Оформление — через переменные Moodle (тема Boost/Bootstrap), корень стилей — `.gns3lab-student`; тёмную тему не ломать.
   Тема (0.36.0): цвета корней `.gns3lab-student.canvas-ui`, `.gns3lab-course`, `.gns3lab-app` — пары `light-dark(светлый,тёмный)`,
-  тему выбирает `color-scheme` корня (система; `data-theme="light|dark"` от `theme.js` и кнопки `theme_toggle.mustache`).
+  тему выбирает `color-scheme` корня. Переключатель (система / светлая / тёмная: `data-theme="light|dark"` от `theme.js` и
+  кнопки `theme_toggle.mustache`) — только на странице лабы (`viewer.mustache`: `lab.php`, `authoring.php`). С 0.53.2 страница
+  «Лабы курса» и редактор лаб без него и без системной темы: они светлые, тёмные — только при тёмной теме самого Moodle.
   Новый цвет схемы — токен `--k-*` в палитре Canvas, не литерал в правиле; терминал тёмный в обеих темах.
 - Колесо действий: Пуск / Стоп / Рестарт узла и пауза линка из прототипа **не перенесены** — в API менеджера таких вызовов
   нет. На их месте «свободные кнопки» («Скоро»), в `lab.js` (`actionsFor`) — для будущих действий, например документации.

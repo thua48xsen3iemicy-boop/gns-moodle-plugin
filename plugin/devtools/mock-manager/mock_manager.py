@@ -218,8 +218,15 @@ for _image in IMAGES:  # Random guest interface names (CONTRACTS 2.6): the Debia
         _image["random_ifnames"] = True
         # Additional blank disks (CONTRACTS 2.6): the numbers are the manager's
         _image["extra_disks"] = {"max": 3, "size_gb": {"default": 1, "min": 1, "max": 20}}
+# The system of an image (CONTRACTS 2.6, manager 0.44.0): the catalog's own for Debian 12, the family the kind tells for the
+# others, as GET /images of the lab manager gives it; a qemu image without net_config tells nothing.
+for _image in IMAGES:
+    _family = {"iou": "ios", "vpcs": "vpcs"}.get(_image["kind"])
+    if _family:
+        _image["os"] = {"family": _family}
 # The card of the image (CONTRACTS 2.6, manager 0.43.0): default accounts and a word about the system, for the node card
 next(i for i in IMAGES if i["id"] == "debian12").update(
+    os={"family": "linux", "name": "Debian 12 (bookworm)"},
     credentials=[{"username": "root", "password": "gns3"},
                  {"username": "student", "password": "student", "note": {"ru": "может sudo", "en": "may sudo"}}],
     about={"ru": "Debian — один из старейших дистрибутивов Linux: его объявил Иэн Мёрдок 16 августа 1993 года.\n"

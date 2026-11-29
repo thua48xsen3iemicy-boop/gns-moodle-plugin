@@ -1,7 +1,8 @@
 <!-- gns3lab-setup-format: {"format": "gns3lab.lab/2", "field": "setup", "step_fields": ["config", "id", "node", "run", "shell", "timeout", "title"], "run": ["id", "node", "run", "shell", "timeout", "title"], "config": ["config", "id", "node", "title"], "kinds": {"run": "qemu with a guest agent", "config": ["iou", "vpcs"]}, "shells": ["sh", "routeros"], "limits": {"steps": 30, "title": 120, "run_bytes": 8000, "timeout": 120, "timeout_default": 60, "timeout_total": 600, "ios_config": 65536, "vpcs_script": 4096}} -->
 <!-- DRAFT. The text below these lines is shown to a teacher in the lab editor ("Setup" block, "Prompt for a neural
      network") and copied into a neural network. The text is written together with the owner (docs/lab-setup/README.md §6a).
-     [[LAB]] — devices (kind, OS, shell, what a step is made of), links and segments of the lab with addresses (JSON),
+     [[LAB]] — devices (kind, OS, shell, what a step is made of, cabled interfaces) and segments of the lab with
+     addresses (JSON, mod_gns3lab/labprompt),
      [[SETUP]] — the current setup steps, [[TASK]] — what to set up.
      When the format of the setup field changes (manager/docs/CONTRACTS.md §2.6), update the text and the
      gns3lab-setup-format line above: manager/tests/test_setup_prompt.py compares it. -->
@@ -17,7 +18,8 @@ Answer with one JSON object, no explanations and no Markdown: {"setup": [ ... ]}
 - "node" — the name of a lab device. Only devices that may carry a step in the lab below.
 - On Linux and MikroTik RouterOS (virtual machines with a guest agent):
   - "run" — the script. Up to 8000 bytes. Runs as root. Linux: POSIX sh (/bin/sh, not bash); RouterOS: a RouterOS script;
-  - "shell" — "sh" (Linux) or "routeros" (MikroTik RouterOS). Always give it, by the device's image;
+  - "shell" — "sh" (Linux) or "routeros" (MikroTik RouterOS). Always give it: the "shell" of the device in the
+    description of the lab below;
   - "timeout" — seconds, 1…120, 60 by default. All steps together — at most 600.
 - On Cisco IOL (switches and routers) and VPCS:
   - "config" — lines: startup-config lines on IOL, VPCS commands on VPCS, one per line. Printable ASCII and line feeds
@@ -41,6 +43,24 @@ At most 30 steps. No other fields.
   and do not fail on ones that do not.
 
 ## The lab
+
+The devices of the lab, each with:
+
+- "image" — the image; "os" — the system: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other") and "name" —
+  which one exactly; null — the system is unknown (most likely Linux);
+- "step" — what a step on it is made of: "run" (a script, with its "shell") or "config"; null — it takes no steps
+  (Windows takes none yet);
+- "interfaces" — the ports that are cabled or belong to a segment:
+  - "port" — the port in GNS3, "adapter" — the number of the device's network card, from 0;
+  - "peer" — the device and port at the other end of the cable (null — no cable, the port is only in a segment);
+  - "segment" and "address" — the segment and the address of the interface by the plan of the segment;
+  - "guest" — the name of the interface inside the device (IOS, RouterOS). No "guest" (Linux, Windows) — the name is not
+    known beforehand, and with "random_ifnames": true it is random. Do not guess eth0 or ens3: find the interface by
+    "adapter" — adapter N is the N-th (from 0) physical network card by ascending MAC. In sh (put the number for N):
+    `IF=$(for p in /sys/class/net/*; do case $(readlink -f "$p") in */virtual/*) continue;; esac; [ "$(cat "$p/type")" = 1 ] && echo "$(cat "$p/address") ${p##*/}"; done | sort | sed -n "$((N + 1))p" | cut -d" " -f2)`
+
+"segments" — the segments: subnet, VLAN, gateway, members with addresses and who sets them up: the system ("manager") or
+the student ("student").
 
 [[LAB]]
 

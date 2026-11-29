@@ -7,7 +7,6 @@ from pydantic import ValidationError
 
 from lab_manager.images import Image, load_images
 from lab_manager.labdef import reference_topology
-from lab_manager.orchestrator import session_topology
 
 IMAGES = load_images(Path(__file__).resolve().parents[1] / "examples" / "images.json")
 BASE = {"id": "x", "title": "X", "kind": "qemu", "file": "x.qcow2",
@@ -53,15 +52,12 @@ def test_bad_cards_are_refused(extra):
         Image(**BASE, **extra)
 
 
-def test_the_reference_of_a_catalog_lab_carries_the_card_by_node_name():
-    definition = {"nodes": [{"name": "R1", "image": "mikrotik-chr7"}, {"name": "SW1", "image": "cisco-iou-l2"}]}
-    nodes = {n["name"]: n for n in reference_topology(definition, IMAGES)["topology"]["nodes"]}
-    assert nodes["R1"]["credentials"][0]["username"] == "admin" and nodes["R1"]["about"]["en"].startswith("RouterOS")
-    assert "credentials" not in nodes["SW1"] and "about" not in nodes["SW1"]
-    # The live topology does not repeat it: the plugin takes the card from the reference by node name.
-    raw = {"nodes": [{"node_id": "a", "name": "R1", "node_type": "qemu"}], "links": []}
-    live = session_topology("lab", raw, reference_topology(definition, IMAGES))["topology"]["nodes"][0]
-    assert "credentials" not in live and "about" not in live
+def test_the_reference_of_a_session_does_not_carry_it():
+    # The plugin draws the reference of a library lab itself (lab_definition::to_topology), from GET /images; a catalog
+    # lab is its lab.gns3. The reference of the manager only gives the live topology symbols and the guest by name.
+    definition = {"nodes": [{"name": "R1", "image": "mikrotik-chr7"}]}
+    node = reference_topology(definition, IMAGES)["topology"]["nodes"][0]
+    assert "credentials" not in node and "about" not in node and "os" not in node
 
 
 def test_a_derived_image_keeps_the_card_of_its_base():

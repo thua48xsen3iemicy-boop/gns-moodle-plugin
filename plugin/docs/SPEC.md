@@ -481,9 +481,9 @@ H.264 через WebCodecs) ломает Babel-шаг `grunt amd`, теперь 
 когда сделал, интересные факты) — manager CONTRACTS §2.6, менеджер 0.43.0. Тексты `about` и подсказки — одна строка или по
 строке на язык Moodle.
 
-- Лаба библиотеки: `lab_definition::to_topology()` кладёт оба поля образа в ноду эталонной топологии как есть. Лаба каталога
-  с `ticket.json`: их кладёт менеджер в топологию лабы. `lab.js` (`loadLive`) переносит их на живую топологию по имени ноды,
-  как `guest`; `model.js` (`credentialsOf`, `localText`) выбирает язык страницы, затем `en`, затем первый.
+- Лаба библиотеки: `lab_definition::to_topology()` кладёт оба поля образа в ноду эталонной топологии как есть; `lab.js`
+  (`loadLive`) переносит их на живую топологию по имени ноды, как `guest`; `model.js` (`credentialsOf`, `localText`) выбирает
+  язык страницы, затем `en`, затем первый. У лабы каталога менеджера (её `lab.gns3`) образов нет — нет и карточки образа.
 - Карточка (`details.js` `imageCard`) на всех вкладках слоёв, под «Консолью»: таблица «Вход по умолчанию» (пустой пароль —
   «(без пароля)», подсказка строкой под учётной записью, пояснение «если пароль в лабе меняли — используйте новый») и раздел
   «О системе» — абзац на каждую строку. Всё — текст через `esc()`. У ноды, которую студент ещё не открыл в режиме `fog`
@@ -492,6 +492,30 @@ H.264 через WebCodecs) ломает Babel-шаг `grunt amd`, теперь 
   наследует поля от базы. Лаба из загруженного `.gns3` (без каталога) карточки образа не получает.
 - Проверки: `devtools/ui-harness/check_imagecard.js` (страница `index.<язык>.card.html`), PHPUnit
   `lab_definition_test::test_node_takes_the_card_of_its_image`.
+
+### Лаба в промптах нейросети: ОС и подключение нод (0.54.0)
+
+Промпты автопроверок и преднастроя (`prompts/checks.*.md`, `prompts/setup.*.md`) описывают лабу в `[[LAB]]` одинаково —
+модулем `amd/src/labprompt.js` (без DOM). Вход у обоих блоков общий: ноды с образом, системой (`os` каталога образов,
+manager CONTRACTS §2.6, менеджер 0.44.0), `guest`, внешним портом, `random_ifnames` и портами; линии с концами
+`{node, adapter, port}`; сегменты определения. В редакторе лаб его собирает `editor.js` (`promptNode`), в форме элемента
+курса — `checks_lab::context` (`get_checks_lab`: `os`, `guest`, `uplink`, `randomifnames`, `ports`, линии концами).
+
+- У ноды: `image`, `os` (`family` и `name`; без `os` в каталоге — семейство по виду: `iou` — `ios`, `vpcs` — `vpcs`,
+  RouterOS — `routeros`, иначе `null`), поля блока (`scripts` и `shell` у автопроверок, `step` и `shell` у преднастроя),
+  `random_ifnames` и `interfaces` — только порты с кабелем или в сегменте, без внешнего порта ISP: `port` (имя GNS3),
+  `adapter`, `peer` («SW1 Ethernet0/1» или `null`), `segment` и `address` по плану сегмента (`segments.js` `plan`), `guest` —
+  имя в госте, где оно не зависит от гостя: IOS — как в GNS3, RouterOS — `ether<adapter+1>`.
+- У Linux и Windows `guest` нет: имя заранее неизвестно (со случайными именами — случайное). Промпт учит находить интерфейс
+  адаптера N так же, как менеджер (`manager/lab_manager/netconfig.py` FIND): N-я физическая сетевая карта по возрастанию MAC —
+  готовой строкой `sh` и PowerShell.
+- Оболочка по семейству (`labprompt.js` `shellOf`): `routeros`, `windows` — `powershell`, иначе `sh`. Преднастрой на Windows
+  менеджер пока не выполняет: у такой ноды `step: null` (`setupform.js` `stepKind`).
+- `segments` — подсеть, VLAN, шлюз и участники с адресами, кто настраивает (`manager` / `student`) — теперь и в промпте
+  автопроверок.
+- Лаба каталога менеджера (`lab.gns3`) образов не знает: ОС нет (RouterOS узнаётся по диску), порты — из проекта GNS3.
+- Проверки: `devtools/check_labprompt.mjs`, `check_checksform.js`, `check_setup.js`; PHPUnit
+  `activity_checks_test::test_the_prompt_knows_the_system_of_an_image`.
 
 ### Преднастрой преподавателя (0.51.0)
 

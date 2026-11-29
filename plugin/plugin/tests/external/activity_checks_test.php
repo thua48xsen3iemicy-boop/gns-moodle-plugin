@@ -269,5 +269,27 @@ final class activity_checks_test extends \advanced_testcase {
         $this->assertFalse($ctx['catalog']);
         $this->assertSame(array_column($def['nodes'], 'name'), array_column($ctx['nodes'], 'name'));
         $this->assertSame(['format' => 'gns3lab.checks/1', 'network' => 'off'], json_decode($ctx['labchecks'], true));
+        // What the prompt tells of the devices (labprompt.js): ports by the image, links by ends, the system.
+        $this->assertCount(8, $ctx['nodes'][0]['ports']);
+        $this->assertSame(['adapter' => 1, 'port' => 3, 'name' => 'Ethernet1/3'], $ctx['nodes'][0]['ports'][7]);
+        $this->assertSame(['node' => 'R1', 'adapter' => 0, 'port' => 1], $ctx['links'][0]['a']);
+        $this->assertSame(['family' => '', 'name' => ''], $ctx['nodes'][0]['os']);
+        $this->assertNull($ctx['nodes'][0]['uplink']);
+        $this->assertFalse($ctx['nodes'][0]['randomifnames']);
+    }
+
+    public function test_the_prompt_knows_the_system_of_an_image(): void {
+        $this->setAdminUser();
+        $host = fake_manager::host_image() + ['os' => ['family' => 'linux', 'name' => 'Debian 12 (bookworm)']];
+        $this->manager->on('GET', '/api/v1/images', 200, ['images' => [fake_manager::image(), $host]]);
+        $this->manager->with_info(['images', 'lab_definitions']);
+        $raw = fake_manager::lab();
+        $raw['nodes'][] = ['name' => 'PC1', 'image' => 'debian12', 'x' => 0, 'y' => 100, 'random_ifnames' => true];
+        $ctx = external_api::clean_returnvalue(get_checks_lab::execute_returns(), get_checks_lab::export(
+            \mod_gns3lab\local\checks_lab::context(\mod_gns3lab\local\lab_definition::from_json(json_encode($raw), 'Os'))));
+        $pc = $ctx['nodes'][2];
+        $this->assertSame(['family' => 'linux', 'name' => 'Debian 12 (bookworm)'], $pc['os']);
+        $this->assertTrue($pc['randomifnames']);
+        $this->assertSame([['adapter' => 0, 'port' => 0, 'name' => 'Ethernet0']], $pc['ports']);
     }
 }

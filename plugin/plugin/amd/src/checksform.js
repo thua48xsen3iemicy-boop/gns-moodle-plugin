@@ -28,6 +28,7 @@
 
 import Ajax from 'core/ajax';
 import {answerJSON, open as openWindow} from 'mod_gns3lab/promptwindow';
+import {promptLab as labForPrompt, shellOf} from 'mod_gns3lab/labprompt';
 
 const CHECKS_FORMAT = "gns3lab.checks/1";
 const SCRIPT_SHELLS = ["sh", "powershell", "routeros"];
@@ -40,8 +41,9 @@ const clone = v => v === null || v === undefined ? null : JSON.parse(JSON.string
  * The block for a host page.
  *
  * @param {Object} o the host: esc, str and S (strings), get() and set(doc) of the document (null: none), lab() with
- *     nodes [{name, image, kind, category, scripts}], links [[end, end]], segments and setup (the lab's setup steps,
- *     [{title, node}]), editable, withScripts, withNeeds,
+ *     nodes [{name, image, kind, category, scripts, guest, os, uplink_port, random_ifnames, ports}], links [{a, b}]
+ *     (ends {node, adapter, port}), segments of the definition (labprompt.js promptLab) and setup (the lab's setup
+ *     steps, [{title, node}]), editable, withScripts, withNeeds,
  *     prompt (text of prompts/checks.<lang>.md or ""), validate(doc) giving a promise of the manager's problems,
  *     fieldError(text), root (where the window of the prompt goes), helpKey (the help under the JSON)
  * @return {{html: Function, change: Function, action: Function}} the HTML of the block, a change of one of its fields
@@ -154,15 +156,9 @@ export const create = o => {
   /* The prompt for a neural network (docs/autochecks/README.md §7.8): the text of prompts/checks.<lang>.md with the lab,
      its scripts and the teacher's task in it. The answer replaces the scripts of the lab; the manager checks them. */
   const promptLab = () => {
-    const ctx = o.lab();
-    const lab = {
-      nodes: labNodes().map(n => ({name: n.name, image: n.image || "", kind: n.kind || "", category: n.category || "",
-        scripts: !!n.scripts})),
-      links: Array.isArray(ctx.links) ? ctx.links : [],
-    };
-    if (Array.isArray(ctx.segments) && ctx.segments.length) {
-      lab.segments = ctx.segments;
-    }
+    const ctx = o.lab() || {};
+    /* the devices with their systems and cabled interfaces, the segments with addresses (labprompt.js) */
+    const lab = labForPrompt(ctx, n => (n.scripts ? {scripts: true, shell: shellOf(n)} : {scripts: false}));
     /* what the lab's own setup gives the student (docs/lab-setup/README.md §9): titles and devices, never the code */
     if (Array.isArray(ctx.setup) && ctx.setup.length) {
       lab.setup = ctx.setup.map(x => ({title: String(x.title || x.id || ""), node: String(x.node || "")}));
@@ -478,8 +474,14 @@ const parse = text => {
 const labOf = raw => !raw ? null : {
   found: !!raw.found,
   catalog: !!raw.catalog,
-  nodes: Array.isArray(raw.nodes) ? raw.nodes : [],
-  links: (Array.isArray(raw.links) ? raw.links : []).map(l => [l.a, l.b]),
+  /* the devices as labprompt.js takes them (checks_lab::context, get_checks_lab) */
+  nodes: (Array.isArray(raw.nodes) ? raw.nodes : []).map(n => Object.assign({}, n, {
+    os: n.os && n.os.family ? {family: n.os.family, ...(n.os.name ? {name: n.os.name} : {})} : null,
+    uplink_port: Number.isInteger(n.uplink) ? n.uplink : null,
+    random_ifnames: !!n.randomifnames,
+    ports: Array.isArray(n.ports) ? n.ports : [],
+  })),
+  links: (Array.isArray(raw.links) ? raw.links : []).filter(l => l && l.a && l.b && typeof l.a === "object"),
   segments: (() => {
     try {
       const v = JSON.parse(raw.segments || "[]");

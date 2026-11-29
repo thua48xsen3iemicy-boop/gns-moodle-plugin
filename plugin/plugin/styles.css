@@ -35,13 +35,11 @@
     position: relative;
     overflow: hidden;
     line-height: 1.4;
-    color-scheme: light dark;
-}
-.gns3lab-app[data-theme="light"] {
+    /* Only the lab page has the light / dark switch (theme.js): the lab editor looks like Moodle, light unless the Moodle
+       theme itself is dark, whatever the system. */
     color-scheme: light;
 }
-.gns3lab-app[data-theme="dark"],
-[data-bs-theme="dark"] .gns3lab-app:not([data-theme]) {
+[data-bs-theme="dark"] .gns3lab-app {
     color-scheme: dark;
 }
 body.gns3lab-fullscreen {
@@ -653,14 +651,8 @@ body.gns3lab-fullscreen {
     background-color: var(--bg);
 }
 /* the arrow of a select is a picture: a light one on the dark page */
-.gns3lab-app[data-theme="dark"] .form-select,
-[data-bs-theme="dark"] .gns3lab-app:not([data-theme]) .form-select {
+[data-bs-theme="dark"] .gns3lab-app .form-select {
     --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23dee2e6' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
-}
-@media (prefers-color-scheme: dark) {
-    .gns3lab-app:not([data-theme]) .form-select {
-        --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23dee2e6' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
-    }
 }
 @media (max-width: 760px) {
     .gns3lab-editor .stage {
@@ -3652,7 +3644,9 @@ body.gns3lab-fullscreen {
 .gns3lab-editor .ed-members tr.bad td:first-child {
     box-shadow: inset 3px 0 0 var(--bad);
 }
-.gns3lab-editor .ed-members .rowbtn {
+/* A row button in a table holds bare text: the grid of .rowbtn (icon, text, tag) would squeeze it into its 14px column
+   and set it letter by letter (the peer of a port, a member of a segment). */
+.gns3lab-editor .ed-ports .rowbtn {
     display: inline-block;
     width: auto;
     padding: 2px 6px;
@@ -3746,13 +3740,10 @@ body.gns3lab-fullscreen {
     font-family: var(--body);
     line-height: 1.4;
     overflow: hidden;
-    color-scheme: light dark;
-}
-.gns3lab-course[data-theme="light"] {
+    /* Like the lab editor: the course page follows the Moodle theme, not the system and not the switch of the lab page. */
     color-scheme: light;
 }
-.gns3lab-course[data-theme="dark"],
-[data-bs-theme="dark"] .gns3lab-course:not([data-theme]) {
+[data-bs-theme="dark"] .gns3lab-course {
     color-scheme: dark;
 }
 .gns3lab-course.is-fullscreen {
@@ -4724,50 +4715,69 @@ body.gns3lab-fullscreen {
 .gns3lab-editor .ed-capture-dialog input[type="text"],
 .gns3lab-editor .ed-capture-dialog textarea { width: 100%; margin: .4rem 0; color: inherit; background: var(--bg); }
 .gns3lab-editor .ed-capture-dialog textarea { min-height: 9rem; resize: vertical; }
-/* The prompt for a neural network and the review of its answer: a large window, the answer beside its parse. */
-.gns3lab-editor .ed-prompt-open { display: flex; flex-wrap: wrap; gap: 6px; }
-.gns3lab-editor .ed-prompt-dialog { width: min(96vw, 1280px); height: min(92vh, 960px); max-width: none; max-height: none;
-  padding: 0; overflow: hidden; }
-.gns3lab-editor .ed-prompt-dialog[open] { display: flex; flex-direction: column; }
-.gns3lab-editor .ed-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem;
-  padding: .6rem .9rem; border-bottom: 1px solid var(--line); }
-.gns3lab-editor .ed-prompt-tabs { display: flex; gap: .25rem; flex-wrap: wrap; }
-.gns3lab-editor .ed-prompt-tabs [role="tab"] { border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .8rem;
-  background: transparent; color: inherit; font-weight: 600; }
-.gns3lab-editor .ed-prompt-tabs [aria-selected="true"] { background: var(--line); }
-.gns3lab-editor .ed-prompt-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .5rem; padding: .8rem .9rem; }
-.gns3lab-editor .ed-prompt-pane[hidden] { display: none; }
-.gns3lab-editor .ed-prompt-pane label { display: flex; flex-direction: column; gap: .25rem; margin: 0; font-weight: 600; }
-.gns3lab-editor .ed-prompt-pane label.grow { flex: 1; min-height: 0; }
-.gns3lab-editor .ed-prompt-pane textarea { width: 100%; color: inherit; background: var(--bg); border: 1px solid var(--line);
-  border-radius: .4rem; padding: .5rem; font-weight: 400; resize: vertical; }
-.gns3lab-editor .ed-prompt-pane label.grow textarea { flex: 1; min-height: 12rem; resize: none; }
-.gns3lab-editor .ed-prompt-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-  gap: .9rem; }
-.gns3lab-editor .ed-ans-review { min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: .4rem; padding: .6rem; }
-.gns3lab-editor .ed-ans-review h3 { margin: 0 0 .3rem; font-size: 1rem; }
-.gns3lab-editor .ed-ans-script { border: 1px solid var(--line); border-radius: .4rem; padding: .5rem .6rem; margin: 0 0 .6rem; }
-.gns3lab-editor .ed-ans-script.bad { border-color: var(--bad); }
-.gns3lab-editor .ed-ans-script header { display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
-.gns3lab-editor .ed-ans-meta { display: flex; flex-wrap: wrap; gap: .3rem; margin: .3rem 0; font-size: .85rem; }
-.gns3lab-editor .ed-ans-meta span { border: 1px solid var(--line); border-radius: 1rem; padding: 0 .5rem; }
-.gns3lab-editor .ed-ans-script pre { margin: .3rem 0; padding: .4rem .5rem; max-height: 16rem; overflow: auto;
-  white-space: pre-wrap; word-break: break-word; border-radius: .3rem; background: var(--line); }
-.gns3lab-editor .ed-ans-expect { margin: .2rem 0; padding-left: 1.1rem; font-size: .9rem; }
-.gns3lab-editor .ed-ans-problems { margin: .3rem 0; padding-left: 1.1rem; color: var(--bad); }
-.gns3lab-editor .ed-prompt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.gns3lab-editor .ed-prompt-dialog .gbtn { width: auto; flex: 0 0 auto; margin: 0; }
+/* The prompt for a neural network and the review of its answer (promptwindow.js): a large window, the answer beside its
+   parse. It opens in the lab editor and in the activity form, so it stands on its own: Moodle's controls (Bootstrap) and
+   Bootstrap colours, the editor's own where the editor gives them. */
+:is(.gns3lab-editor, .gns3lab-checksform) .ed-prompt-open { display: flex; flex-wrap: wrap; gap: 6px; margin: .5rem 0; }
+.gns3lab-prompt {
+  --pw-line: var(--line, var(--bs-border-color, #dee2e6));
+  --pw-soft: var(--bs-tertiary-bg, #f8f9fa);
+  --pw-bad: var(--bad, var(--bs-danger, #dc3545));
+  width: min(96vw, 1280px); height: min(92vh, 960px); max-width: none; max-height: none;
+  padding: 0; overflow: hidden; color: var(--bs-body-color, #1d2125); background: var(--bs-body-bg, #fff);
+  border: 1px solid var(--pw-line); border-radius: var(--bs-border-radius-lg, .5rem);
+  box-shadow: var(--bs-box-shadow-lg, 0 1rem 3rem rgba(0, 0, 0, .175));
+}
+.gns3lab-prompt::backdrop { background: rgba(0, 0, 0, .5); }
+.gns3lab-prompt[open] { display: flex; flex-direction: column; }
+.gns3lab-prompt .ed-prompt-head { display: flex; align-items: flex-end; justify-content: space-between; gap: .5rem;
+  padding: .75rem 1rem 0; border-bottom: 1px solid var(--pw-line); }
+.gns3lab-prompt .ed-prompt-tabs { flex-wrap: wrap; border-bottom: 0; margin-bottom: -1px; }
+.gns3lab-prompt .ed-prompt-head .btn-close { align-self: center; margin-bottom: .5rem; }
+.gns3lab-prompt .ed-prompt-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .75rem; padding: 1rem; }
+.gns3lab-prompt .ed-prompt-pane[hidden] { display: none; }
+.gns3lab-prompt .ed-prompt-pane > p { margin: 0; }
+.gns3lab-prompt .ed-prompt-field { display: flex; flex-direction: column; margin: 0; min-width: 0; }
+.gns3lab-prompt .ed-prompt-field .form-label { font-weight: 600; margin-bottom: .35rem; }
+.gns3lab-prompt .ed-prompt-field.grow { flex: 1; min-height: 0; }
+.gns3lab-prompt .ed-prompt-field textarea { resize: vertical; }
+.gns3lab-prompt .ed-prompt-field.grow textarea { flex: 1; min-height: 12rem; resize: none; font-size: .875rem; }
+.gns3lab-prompt .ed-prompt-split { flex: 1; min-height: 0; display: grid; gap: 1rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+.gns3lab-prompt .ed-ans-review { flex: 1; min-height: 12rem; overflow: auto; padding: .75rem; border: 1px solid var(--pw-line);
+  border-radius: var(--bs-border-radius, .375rem); background: var(--pw-soft); }
+.gns3lab-prompt .ed-ans-review > p { margin: 0 0 .5rem; }
+.gns3lab-prompt .ed-prompt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+  padding-top: .75rem; border-top: 1px solid var(--pw-line); }
+.gns3lab-prompt .ed-prompt-apply { display: flex; flex-wrap: wrap; gap: .5rem; margin-left: auto; }
+.gns3lab-prompt .ed-prompt-note { margin: 0; }
+/* The cards of the items of an answer; the setup block of the editor draws its steps with them too. */
+:is(.gns3lab-editor, .gns3lab-prompt) .ed-ans-script { margin: 0 0 .6rem; padding: .6rem .75rem;
+  border: 1px solid var(--line, var(--bs-border-color, #dee2e6)); border-radius: var(--bs-border-radius, .375rem);
+  background: var(--bs-body-bg, transparent); }
+:is(.gns3lab-editor, .gns3lab-prompt) .ed-ans-script.bad { border-color: var(--bad, var(--bs-danger, #dc3545));
+  box-shadow: inset 3px 0 0 var(--bad, var(--bs-danger, #dc3545)); }
+:is(.gns3lab-editor, .gns3lab-prompt) .ed-ans-script header { display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+:is(.gns3lab-editor, .gns3lab-prompt) .ed-ans-meta { display: flex; flex-wrap: wrap; gap: .3rem; margin: .4rem 0; font-size: .8rem; }
+:is(.gns3lab-editor, .gns3lab-prompt) .ed-ans-meta span { padding: .05rem .5rem; border: 1px solid var(--line, var(--bs-border-color, #dee2e6));
+  border-radius: 1rem; color: var(--muted, var(--bs-secondary-color, #6c757d)); }
+:is(.gns3lab-editor, .gns3lab-prompt) .ed-ans-script pre { margin: .4rem 0; padding: .45rem .6rem; max-height: 16rem; overflow: auto;
+  white-space: pre-wrap; word-break: break-word; font-size: .8rem; border-radius: var(--bs-border-radius-sm, .25rem);
+  background: var(--line, var(--bs-secondary-bg, #e9ecef)); color: inherit; }
+:is(.gns3lab-editor, .gns3lab-prompt) .ed-ans-expect { margin: .2rem 0; padding-left: 1.1rem; font-size: .875rem; }
+:is(.gns3lab-editor, .gns3lab-prompt) .ed-ans-problems { margin: .3rem 0; padding-left: 1.1rem; font-size: .875rem;
+  color: var(--bad, var(--bs-danger, #dc3545)); }
+.gns3lab-editor .ed-setup-card pre { max-height: 10rem; }
 @media (max-width: 760px) {
-  .gns3lab-editor .ed-prompt-dialog { width: 100vw; height: 100dvh; border-radius: 0; }
-  .gns3lab-editor .ed-prompt-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(10rem, 1fr) minmax(0, 1.4fr); }
+  .gns3lab-prompt { width: 100vw; height: 100dvh; border-radius: 0; }
+  .gns3lab-prompt .ed-prompt-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(10rem, 1fr) minmax(0, 1.4fr); }
+  .gns3lab-prompt .ed-prompt-apply { margin-left: 0; }
 }
 /* The setup block of the lab editor (setupform.js, docs/lab-setup.md) */
 .gns3lab-editor .ed-setup-main { margin: .3rem 0 .5rem; }
-.gns3lab-editor .ed-setup-card pre { max-height: 10rem; }
 .gns3lab-editor .ed-setup-fold { margin: .4rem 0; }
 .gns3lab-editor .ed-setup-fold > summary { cursor: pointer; font-weight: 600; margin: 0 0 .4rem; }
 .gns3lab-editor .ed-setup-move { display: flex; flex-wrap: wrap; gap: 6px; }
-.gns3lab-editor .ed-prompt-note { margin: 0; padding: .4rem .6rem; border-left: 3px solid var(--bad); }
 .gns3lab-editor .ed-icons { display: flex; flex-wrap: wrap; gap: 4px; }
 .gns3lab-editor .ed-icon {
     width: 34px; height: 34px; padding: 3px; border: 1px solid var(--line); border-radius: 6px;
