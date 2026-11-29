@@ -374,6 +374,80 @@ async def test_a_failed_step_fails_the_session_with_setup_failed(tmp_path, dsn):
         assert (await env.services.store.slot(201))["state"] == "free"  # The lab's fault, not the slot's
 
 
+FAILED_STEP = {"code": "RuntimeError", "message": (
+    "Mandatory provisioning command failed (exit 100) on node PC1: gns3lab-setup web exit 100: E: no nginx"),
+    "output": {"stdout": "Reading package lists...\n", "stderr": "E: no nginx\n\ngns3lab-setup web exit 100: E: no nginx"}}
+WEB_ERROR = {"step": "web", "node": "PC1", "exit_code": 100, "message": "E: no nginx",
+             "output": {"stdout": "Reading package lists...\n", "stderr": "E: no nginx\n"}}
+
+
+async def start_authoring(env, library=12):
+    return await env.client.post("/api/v1/sessions", json={
+        "user_id": 42, "library_lab_id": library, "options": {"mode": "authoring"}, "lab": SESSION_LAB})
+
+
+async def test_an_authoring_run_with_a_failed_step_stays_up_for_its_author(tmp_path, dsn):
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
+        env.slots[201].fail_next = dict(FAILED_STEP)
+        r = await start_authoring(env)
+        assert r.status_code == 201, r.text
+        sid = r.json()["session_id"]
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        # Running with its consoles, the step and its output known, for SETUP_DEBUG_MINUTES (20 by default)
+        assert s["status"] == "running" and s["stage"] == "setup_debug" and s["error"] is None
+        assert s["setup_error"] == WEB_ERROR and s["features"] == ["consoles"] and s["topology"]
+        assert "отладки" in s["status_message"]
+        row = await env.services.store.session(sid)
+        assert 19 * 60 < (row["expires_at"] - row["started_at"]).total_seconds() <= 20 * 60
+        assert (await env.services.store.slot(201))["state"] == "busy"
+        # Not what the definition describes: no images, no checks, and the project is built anew next time
+        assert s["capture_nodes"] == []
+        r = await env.client.post(f"/api/v1/sessions/{sid}/capture", json={"nodes": [{"name": "PC1", "title": "x"}]})
+        assert r.status_code == 409 and r.json()["error"] == "setup_failed"
+        r = await env.client.post(f"/api/v1/sessions/{sid}/checks", json={"requested_by_user_id": 42})
+        assert r.status_code == 409 and r.json()["error"] == "setup_failed"
+        assert not (await env.services.store.workspace(row["workspace_id"]))["deployed"]
+        # The author stops it: it ends as any failed setup, the slot is free
+        assert (await env.client.post(f"/api/v1/sessions/{sid}/stop")).status_code in (200, 202)
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "failed" and s["error"] == {"code": "SETUP_FAILED", "retryable": False}
+        assert s["setup_error"] == WEB_ERROR
+        assert (await env.services.store.slot(201))["state"] == "free"
+        # The next run builds a fresh project: the slot refuses to continue one whose provisioning did not finish
+        again = await start_authoring(env)
+        assert (await env.services.store.session(again.json()["session_id"]))["project_id"] != row["project_id"]
+
+
+async def test_a_debug_run_stops_at_its_time(tmp_path, dsn):
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
+        env.slots[201].fail_next = dict(FAILED_STEP)
+        sid = (await start_authoring(env)).json()["session_id"]
+        await env.run()
+        assert (await env.services.store.session(sid))["stage"] == "setup_debug"
+        async with env.services.pool.connection() as conn, conn.transaction():
+            await conn.execute("UPDATE sessions SET expires_at = now() - interval '1 second' WHERE id = %s", (sid,))
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "failed" and s["error"]["code"] == "SETUP_FAILED" and s["setup_error"] == WEB_ERROR
+
+
+async def test_without_debug_minutes_or_for_a_student_a_failed_step_stops_at_once(tmp_path, dsn):
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES, setup_debug_minutes=0) as env:
+        env.slots[201].fail_next = dict(FAILED_STEP)
+        sid = (await start_authoring(env)).json()["session_id"]
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "failed" and s["error"]["code"] == "SETUP_FAILED" and s["setup_error"] == WEB_ERROR
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
+        env.slots[201].fail_next = dict(FAILED_STEP)
+        sid = (await start_def(env, lab=SESSION_LAB)).json()["session_id"]
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "failed" and s["error"]["code"] == "SETUP_FAILED"
+
+
 async def test_a_failure_without_the_marker_stays_a_slot_failure(tmp_path, dsn):
     async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
         env.slots[201].fail_next = {"code": "RuntimeError", "message": (

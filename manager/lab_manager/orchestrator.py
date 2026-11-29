@@ -86,9 +86,10 @@ FORECAST_INTERVAL = 30  # Seconds between two forecasts of a session (CONTRACTS 
 LIVE_CACHE = 3.0
 LIVE_TIMEOUT = 3.0
 LIVE_STALE_CACHE = 10.0
-MOUNTED_STAGES = ("ct_start", "slot_ready", "lab_submit", "lab_wait", "ready", "lab_stop", "lab_stop_wait")
+MOUNTED_STAGES = ("ct_start", "slot_ready", "lab_submit", "lab_wait", "ready", "setup_debug", "lab_stop",
+                  "lab_stop_wait")
 # The lab may exist in the slot: stop it before the CT.
-LAB_STAGES = ("lab_submit", "lab_wait", "ready")
+LAB_STAGES = ("lab_submit", "lab_wait", "ready", "setup_debug")
 # A slot is rolled back to its clean snapshot whenever a session releases it, so what a student's lab
 # did in the guest cannot reach the next session. These failures are about the lab and its project, not
 # about the slot: the slot is freed once it is stopped, rolled back and parked. Any other failure (the CT
@@ -108,6 +109,7 @@ RELEASE_STAGES = ("lab_stop", "lab_stop_wait", "ct_stop", "ct_reset", "ct_park")
 
 # SETUP_FAILED (docs/lab-setup/README.md §6): the student is told nothing of the step; `setup_error` has it.
 SETUP_MESSAGE = "Лаба не подготовилась: ошибка в преднастрое лабы. Сообщите преподавателю"
+SETUP_DEBUG_MESSAGE = "Преднастрой не прошёл: лаба оставлена для отладки"
 QUARANTINE_MESSAGE = ("Слот требует проверки администратором. Повторный запуск станет возможен "
                       "после проверки — сообщите преподавателю")
 # Starts the state_message of a slot held by _quarantine; the check of STUDENT_DIR_BUSY and the admin check read it.
@@ -516,6 +518,7 @@ class Orchestrator:
         return {
             "wait_slot": None,
             "ready": None,
+            "setup_debug": None,  # Ends at its expires_at (settings.setup_debug_minutes)
             "ct_prepare": st.agent_stop_timeout * 3,
             "student_dir": 120,
             "ct_start": st.agent_start_timeout * 2,
@@ -1070,8 +1073,10 @@ class Orchestrator:
                     failed = labsetup.failure(text, (await self.store.workspace(s["workspace_id"]))["definition"],
                                               err.get("output"))
                     if failed is not None:
-                        raise Failure(SETUP_MESSAGE, "SETUP_FAILED", slot_state="free",
-                                      source={"error": err, "operation_id": str(call["operation_id"])},
+                        source = {"error": err, "operation_id": str(call["operation_id"])}
+                        if s.get("mode") == "authoring" and self.settings.setup_debug_minutes and not s["stop_requested"]:
+                            return await self._hold_for_debug(s, failed, source)
+                        raise Failure(SETUP_MESSAGE, "SETUP_FAILED", slot_state="free", source=source,
                                       details={"setup_error": failed})
                 raise Failure(f"Слот: {err.get('code', op['status'])}: {text}"[:500], "SLOT_OPERATION_FAILED",
                               source={"error": err, "operation_id": str(call["operation_id"])})
@@ -1088,6 +1093,42 @@ class Orchestrator:
             s, "ready", "Лаба запущена", status="running", slot_state="busy", topology=topology,
             started_at=started, expires_at=started + timedelta(minutes=s["max_duration"]),
         )
+
+    async def _hold_for_debug(self, s, failed, source):
+        """An authoring run whose setup step failed stays up for its author (docs/lab-setup/README.md §6b).
+
+        The slot leaves the nodes of a failed deploy running (its lab is FAILED): the session becomes `running` in stage
+        setup_debug with the consoles, its error already recorded, so that the stop (by the author or at expires_at)
+        ends it `failed` with SETUP_FAILED and setup_error like any other. The workspace is not marked deployed: the
+        next start builds a fresh project, as after any first deploy that did not reach READY. No facts, checks or image
+        capture: the lab is not what the definition describes.
+        """
+        try:
+            raw = await self._slot(s).topology(str(s["project_id"]))
+        except SlotUnavailable:
+            raise Wait("Слот недоступен, повтор…") from None
+        except SlotError as exc:  # The lab is gone: nothing to look into, the failure as usual
+            raise Failure(SETUP_MESSAGE, "SETUP_FAILED", slot_state="free", source=source,
+                          details={"setup_error": failed}) from exc
+        topology = session_topology(s["project_name"], raw, await self._reference(s))
+        await self.store.observe_nodes(s, {n["name"]: n.get("status", "unknown") for n in topology["topology"]["nodes"]})
+        error = {"code": "SETUP_FAILED", "stage": s["stage"], "message": SETUP_MESSAGE, "slot_state": "free",
+                 "source": source, "setup_error": failed}
+        started = now()
+        await self.store.event(s["id"], s["slot_vmid"], "setup_debug",
+                               {"step": failed["step"], "minutes": self.settings.setup_debug_minutes})
+        return await self._goto(
+            s, "setup_debug", SETUP_DEBUG_MESSAGE, status="running", slot_state="busy", topology=topology, error=error,
+            started_at=started, expires_at=started + timedelta(minutes=self.settings.setup_debug_minutes),
+        )
+
+    async def _stage_setup_debug(self, s):
+        """The author looks into the lab of a failed setup step until the stop or expires_at (_hold_for_debug)."""
+        if s["stop_requested"] or (s["expires_at"] and now() >= s["expires_at"]):
+            reason = "maxduration" if not s["stop_requested"] else (s["stop_reason"] or "user")
+            return await self._goto(s, "lab_stop", "Остановка лабы…", status="stopping", slot_state="releasing",
+                                    stop_requested=True, stop_reason=reason)
+        return False
 
     async def _operation(self, s, call):
         try:

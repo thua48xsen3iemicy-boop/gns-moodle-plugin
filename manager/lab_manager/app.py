@@ -314,8 +314,9 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         }
         if s["progress"] is not None:
             body["progress"] = s["progress"]
-        if s["status"] == "failed" and (s["error"] or {}).get("setup_error"):
-            body["setup_error"] = s["error"]["setup_error"]  # CONTRACTS 2.3: the step of the lab's setup that failed
+        if (s["status"] == "failed" or s["stage"] == "setup_debug") and (s["error"] or {}).get("setup_error"):
+            # CONTRACTS 2.3: the step of the lab's setup that failed; also while an authoring run is kept for debugging
+            body["setup_error"] = s["error"]["setup_error"]
         if s.get("slot_vmid") is not None and s["status"] in ("starting", "running", "stopping"):
             body["slot_vmid"] = s["slot_vmid"]  # CONTRACTS 2.3: Proxmox VMID of the slot CT, for the student
         if s.get("mode"):
@@ -342,7 +343,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             body["nodes"], stale = await services.orchestrator.live_nodes(s)
             if stale:
                 body["nodes_stale"] = True
-        if s["status"] == "running" and s["topology"]:
+        if s["status"] == "running" and s["topology"] and s["stage"] != "setup_debug":  # The slot's lab is FAILED
             iso = await services.orchestrator.iso_nodes(s)
             if iso["sources"] and iso["targets"]:  # CONTRACTS 2.12
                 body["features"] += ["iso"]
@@ -718,6 +719,8 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         s = await own_session(session_id, site)
         if s["status"] != "running":
             raise ApiError(409, "session_not_running", "Session is not running")
+        if s["stage"] == "setup_debug":
+            raise ApiError(409, "setup_failed", "The setup of the lab failed: the lab is kept for debugging only")
         if s["checks_error"]:
             raise ApiError(409, "checks_invalid", "The checks of the activity do not fit the lab",
                            problems=s["checks_error"].get("problems", []))
