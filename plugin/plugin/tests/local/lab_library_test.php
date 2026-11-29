@@ -28,6 +28,7 @@ use mod_gns3lab\tests\fake_manager;
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[\PHPUnit\Framework\Attributes\CoversClass(\mod_gns3lab\local\lab_library::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(\mod_gns3lab\local\closed_consoles::class)]
 final class lab_library_test extends \advanced_testcase {
     /** @var fake_manager */
     protected fake_manager $manager;
@@ -86,6 +87,7 @@ final class lab_library_test extends \advanced_testcase {
         $this->assertSame(1, (int) $version->version);
         $this->assertSame('sha256:aaaa', $version->labdef);
         $this->assertSame(3072, (int) $version->memorymb);
+        $this->assertSame([], closed_consoles::names('sha256:aaaa'), 'a published hash is known, with no closed node');
         [$request] = $this->manager->requests_to('POST', '/api/v1/labs/validate');
         $this->assertSame('OSPF', $request['body']['lab']['title']);
         $this->assertSame('cisco-iou-l3', $request['body']['lab']['nodes'][0]['image']);
@@ -140,6 +142,23 @@ final class lab_library_test extends \advanced_testcase {
         $this->assertCount(2, lab_definition::decode($draft->definition)['nodes']);
     }
 
+    public function test_closed_consoles_of_a_hash_add_up_and_outlive_the_lab(): void {
+        [$labid, $def] = $this->lab();
+        $def['nodes'][0]['noconsole'] = true;
+        lab_library::publish($labid, $def);
+        $this->assertSame(['R1'], closed_consoles::names('sha256:aaaa'));
+
+        // The same lab for the lab manager with another node closed: a session of the hash keeps both closed.
+        unset($def['nodes'][0]['noconsole']);
+        $def['nodes'][1]['noconsole'] = true;
+        lab_library::publish($labid, $def);
+        $this->assertSame(['R1', 'R2'], closed_consoles::names('sha256:aaaa'));
+
+        lab_library::delete_lab($labid);
+        $this->assertSame(['R1', 'R2'], closed_consoles::names('sha256:aaaa'));
+        $this->assertNull(closed_consoles::names('sha256:zzzz'));
+    }
+
     public function test_a_refused_publication_keeps_the_checks_of_the_draft(): void {
         [$labid, $def] = $this->lab();
         $this->manager->with_info(['images', 'lab_definitions', 'activity-checks'], ['lab_formats' => ['gns3lab.lab/1']]);
@@ -162,6 +181,7 @@ final class lab_library_test extends \advanced_testcase {
         $draft = lab_library::latest_version($labid);
         $this->assertSame(lab_library::DRAFT, $draft->status);
         $this->assertSame('off', lab_definition::decode($draft->definition)['checks']['network']);
+        $this->assertNull(closed_consoles::names('sha256:aaaa'), 'nothing is published');
 
         // Published at last, the version goes without them.
         $this->manager->on('POST', '/api/v1/labs/validate', 200, [

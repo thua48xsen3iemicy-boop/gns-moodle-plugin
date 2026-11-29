@@ -150,6 +150,7 @@ $string['consolenodesunknown'] = 'The lab does not report node states right now.
 $string['consolenone'] = 'This device has no console.';
 $string['consolenopaste'] = 'Pasting into this console is turned off';
 $string['consolenotsupported'] = 'This kind of console cannot be opened.';
+$string['consolepolicyunknown'] = 'The lab this session was started with is no longer in the lab library, so it cannot be told which consoles are open. Stop the lab and start it again.';
 $string['consolereconnect'] = 'Reconnect';
 $string['consolereconnected'] = 'Reconnected. Press Enter to get a prompt.';
 $string['consolereconnecting'] = 'Connection lost, reconnecting in {$a} s…';

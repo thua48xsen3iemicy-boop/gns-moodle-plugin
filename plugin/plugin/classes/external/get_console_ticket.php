@@ -20,6 +20,7 @@ use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_single_structure;
 use core_external\external_value;
+use mod_gns3lab\local\closed_consoles;
 use mod_gns3lab\local\lab_access;
 use mod_gns3lab\local\lab_definition;
 use mod_gns3lab\local\lab_library;
@@ -124,15 +125,17 @@ class get_console_ticket extends external_api {
      * Whether the node is closed to its owner: marked NOCONSOLE in the library lab the session runs, matched by name.
      *
      * The session runs the definition it was started with (its lab_def), not necessarily the version the activity points
-     * to now: a teacher may have chosen another version, renamed the node there or turned to a catalog lab meanwhile. So
-     * the closed nodes come from the published versions with the hash of the session. The version of the activity wins
-     * when it has that hash (the same lab for the lab manager, only the plugin's marks may differ); otherwise a node
-     * closed in any version with that hash stays closed. A session of a catalog lab (no lab_def) has no closed node.
+     * to now: a teacher may have chosen another version, renamed the node there, turned to a catalog lab or deleted the
+     * old lab meanwhile. The version of the activity decides when it has the hash of the session (the same lab for the lab
+     * manager, only the plugin's marks may differ). Otherwise a node closed in any definition ever published with that
+     * hash stays closed (closed_consoles); a hash the site does not know refuses every console of the session, as what
+     * is closed cannot be told. A session of a catalog lab (no lab_def) has no closed node.
      *
      * @param lab_access $access access to the activity
      * @param \stdClass $session running session
      * @param string $nodeid node id in the live project
      * @return bool
+     * @throws \moodle_exception consolepolicyunknown when the closed nodes of the session cannot be told
      */
     protected static function closed(lab_access $access, \stdClass $session, string $nodeid): bool {
         if (has_capability('mod/gns3lab:observe', $access->context)) {
@@ -143,8 +146,8 @@ class get_console_ticket extends external_api {
             return false;
         }
         $closed = self::closed_names($access, $labdef);
-        if (!$closed) {
-            return false;
+        if ($closed === null) {
+            throw new \moodle_exception('consolepolicyunknown', 'gns3lab');
         }
         $names = reveal::live_ids($session)['nodes'];
         return in_array($names[$nodeid] ?? '', $closed, true);
@@ -155,28 +158,23 @@ class get_console_ticket extends external_api {
      *
      * @param lab_access $access access to the activity
      * @param string $labdef lab_def of the session
-     * @return string[]
+     * @return string[]|null null when the site has never published this hash
      */
-    protected static function closed_names(lab_access $access, string $labdef): array {
+    protected static function closed_names(lab_access $access, string $labdef): ?array {
         global $DB;
 
-        $versions = $DB->get_records(
-            'gns3lab_lab_versions',
-            ['labdef' => \core_text::substr($labdef, 0, 80), 'status' => lab_library::PUBLISHED],
-            'id ASC',
-            'id, definition'
-        );
         $current = (int) ($access->instance->labversionid ?? 0);
-        if (isset($versions[$current])) {
-            $versions = [$versions[$current]];
-        }
-        $closed = [];
-        foreach ($versions as $version) {
-            if (is_string($version->definition) && $version->definition !== '') {
-                $closed = array_merge($closed, lab_definition::closed_names(lab_definition::decode($version->definition)));
+        if ($current > 0) {
+            $definition = $DB->get_field('gns3lab_lab_versions', 'definition', [
+                'id' => $current,
+                'labdef' => \core_text::substr($labdef, 0, 80),
+                'status' => lab_library::PUBLISHED,
+            ]);
+            if (is_string($definition) && $definition !== '') {
+                return lab_definition::closed_names(lab_definition::decode($definition));
             }
         }
-        return array_values(array_unique($closed));
+        return closed_consoles::names($labdef);
     }
 
     /**

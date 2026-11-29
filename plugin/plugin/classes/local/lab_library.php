@@ -316,6 +316,8 @@ class lab_library {
         }
         $result = $client->validate_lab($def);
         $draft->definition = lab_definition::to_json($def);
+        // Before the version is published: a session of it must find its closed consoles even after the lab is deleted.
+        closed_consoles::remember($result->lab_def, lab_definition::closed_names($def));
 
         $last = self::last_published($lab->id);
         if ($last && $last->labdef === $result->lab_def && $last->definition === $draft->definition) {

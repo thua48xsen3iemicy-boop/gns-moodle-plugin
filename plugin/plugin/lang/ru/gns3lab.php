@@ -150,6 +150,7 @@ $string['consolenodesunknown'] = 'Лаба сейчас не сообщает с
 $string['consolenone'] = 'У этого устройства нет консоли.';
 $string['consolenopaste'] = 'Вставка в эту консоль запрещена';
 $string['consolenotsupported'] = 'Такую консоль открыть нельзя.';
+$string['consolepolicyunknown'] = 'Лабы, с которой запущена эта сессия, больше нет в библиотеке, и неизвестно, какие консоли в ней открыты. Остановите лабу и запустите её снова.';
 $string['consolereconnect'] = 'Подключиться снова';
 $string['consolereconnected'] = 'Переподключено. Нажмите Enter, чтобы получить приглашение.';
 $string['consolereconnecting'] = 'Связь потеряна, переподключение через {$a} с…';

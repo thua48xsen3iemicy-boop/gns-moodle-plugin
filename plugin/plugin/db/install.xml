@@ -171,5 +171,19 @@
         <INDEX NAME="nextattempt" UNIQUE="false" FIELDS="nextattempt"/>
       </INDEXES>
     </TABLE>
+    <TABLE NAME="gns3lab_closed_consoles" COMMENT="Nodes closed to students (noconsole) in every lab definition ever published, by the hash of the lab manager: a running session keeps its closed consoles when its versions or its lab are gone">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="labdef" TYPE="char" LENGTH="80" NOTNULL="true" SEQUENCE="false" COMMENT="Hash of the definition given by the lab manager (gns3lab_lab_versions.labdef)"/>
+        <FIELD NAME="nodes" TYPE="text" NOTNULL="true" SEQUENCE="false" COMMENT="JSON list of the names of the closed nodes, in any version published with this hash"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="labdef" UNIQUE="true" FIELDS="labdef"/>
+      </INDEXES>
+    </TABLE>
   </TABLES>
 </XMLDB>
