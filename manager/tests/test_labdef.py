@@ -175,8 +175,7 @@ def test_routeros_nodes_carry_their_guest_to_the_reference_and_the_live_topology
     assert all("guest" not in image.public() for key, image in IMAGES.items() if key != "mikrotik-chr7")
     definition = {"nodes": [{"name": "R1", "image": "mikrotik-chr7"}, {"name": "PC1", "image": "debian12"}]}
     ref = reference_topology(definition, IMAGES)
-    # The card of the image (credentials, about) goes with the node too: test_image_card.py.
-    assert [{k: n[k] for k in ("name", "symbol", "guest") if k in n} for n in ref["topology"]["nodes"]] == [
+    assert ref["topology"]["nodes"] == [
         {"name": "R1", "symbol": ":/symbols/router.svg", "guest": "routeros"},
         {"name": "PC1", "symbol": ":/symbols/computer.svg"},
     ]

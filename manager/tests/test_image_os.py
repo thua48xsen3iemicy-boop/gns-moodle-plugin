@@ -1,4 +1,4 @@
-"""The system of an image (CONTRACTS 2.6): `os` of the catalog, the family the image tells without it, the reference."""
+"""The system of an image (CONTRACTS 2.6): `os` of the catalog and the family the image tells without it."""
 
 from pathlib import Path
 
@@ -6,7 +6,6 @@ import pytest
 from pydantic import ValidationError
 
 from lab_manager.images import Image, load_images
-from lab_manager.labdef import reference_topology
 
 IMAGES = load_images(Path(__file__).resolve().parents[1] / "examples" / "images.json")
 QEMU = {"id": "x", "title": "X", "kind": "qemu", "file": "x.qcow2",
@@ -56,13 +55,6 @@ def test_an_iou_image_is_ios():
     assert Image(**iou, os={"family": "ios", "name": "IOS 15.7"}).public()["os"]["name"] == "IOS 15.7"
     with pytest.raises(ValidationError):
         Image(**iou, os={"family": "linux"})
-
-
-def test_the_reference_of_a_catalog_lab_carries_the_os_by_node_name():
-    definition = {"nodes": [{"name": "PC1", "image": "debian12"}, {"name": "ISP", "image": "lab-uplink"}]}
-    nodes = {n["name"]: n for n in reference_topology(definition, IMAGES)["topology"]["nodes"]}
-    assert nodes["PC1"]["os"] == {"family": "linux", "name": "Debian 12 (bookworm)"}
-    assert "os" not in nodes["ISP"]
 
 
 def test_a_derived_image_keeps_the_os_of_its_base():
