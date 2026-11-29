@@ -148,6 +148,23 @@ final class authoring_test extends \advanced_testcase {
         $this->assertNull($result['images'][1]['cpus']);
     }
 
+    /** The guest family and the system of an image survive response validation: the editor's prompts need them. */
+    public function test_images_keep_their_guest_and_system(): void {
+        $chr = ['id' => 'mikrotik-chr7', 'title' => 'MikroTik RouterOS 7 (CHR)', 'kind' => 'qemu', 'category' => 'router',
+            'symbol' => ':/symbols/router.svg', 'console_type' => 'telnet',
+            'ram_mb' => ['default' => 256, 'min' => 256, 'max' => 1024], 'cpus' => ['default' => 1, 'min' => 1, 'max' => 2],
+            'adapters' => ['default' => 4, 'min' => 1, 'max' => 8], 'port_name' => 'Ethernet{adapter}',
+            'ports_per_adapter' => 1, 'preconfig' => true, 'capture' => true, 'guest' => 'routeros',
+            'os' => ['family' => 'routeros', 'name' => 'MikroTik RouterOS 7']];
+        $this->manager->on('GET', '/api/v1/images', 200, ['images' => [$chr, fake_manager::image()]]);
+        $result = external_api::clean_returnvalue(authoring::execute_returns(),
+            authoring::execute($this->labid, 'images'));
+        $this->assertSame('routeros', $result['images'][0]['guest']);
+        $this->assertSame(['family' => 'routeros', 'name' => 'MikroTik RouterOS 7'], $result['images'][0]['os']);
+        $this->assertArrayNotHasKey('guest', $result['images'][1]);
+        $this->assertArrayNotHasKey('os', $result['images'][1]);
+    }
+
     /** Force is an explicit, server-validated capture parameter. */
     public function test_explicit_force_is_forwarded_to_manager(): void {
         $session = fake_manager::session('running');
