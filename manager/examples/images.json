@@ -54,6 +54,7 @@
       "ram_mb": {"default": 768, "min": 512, "max": 4096},
       "cpus": {"default": 1, "min": 1, "max": 2},
       "adapters": {"default": 1, "min": 1, "max": 4},
+      "os": {"family": "linux", "name": "Debian 12 (bookworm)"},
       "credentials": [{"username": "root", "password": "gns3"}],
       "about": {
         "ru": "Debian — один из старейших дистрибутивов Linux: его объявил Иэн Мёрдок 16 августа 1993 года. Название сложено из имён Debra и Ian.\nДистрибутив делают добровольцы по «Общественному договору Debian»; на нём основаны Ubuntu и многие другие системы.\nВыпуски названы в честь героев мультфильма «История игрушек»: Debian 12 «Bookworm» вышел 10 июня 2023 года. Пакеты ставятся командой apt.",
@@ -72,6 +73,7 @@
       "ram_mb": {"default": 256, "min": 256, "max": 1024},
       "cpus": {"default": 1, "min": 1, "max": 2},
       "adapters": {"default": 4, "min": 1, "max": 8},
+      "os": {"family": "routeros", "name": "MikroTik RouterOS 7"},
       "credentials": [{"username": "admin", "password": "",
                        "note": {"ru": "при первом входе попросит задать новый пароль",
                                 "en": "asks for a new password at the first login"}}],

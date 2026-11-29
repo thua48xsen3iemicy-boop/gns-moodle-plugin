@@ -53,6 +53,11 @@ about (any kind): a few paragraphs about the system of the image (what it is, wh
 the node card. Plain text, a newline starts a paragraph. Both texts - `about` and `note` - are one string or one per
 Moodle language, {"ru": "...", "en": "..."}. public() carries both as they are; a derived image keeps those of its base.
 
+os (any kind): the system of the image for the prompts for a neural network (CONTRACTS 2.6): {"family": "linux" | "windows" |
+"routeros" | "ios" | "vpcs" | "other", "name": "Debian 12 (bookworm)"}. The family must fit the image (iou is ios, vpcs is
+vpcs, net_config routeros is routeros and the other mechanisms linux); without the field public() gives the family these
+tell, and nothing for a qemu image without net_config. A derived image keeps the os of its base.
+
 busy_cpus (iou and qemu): how many CPUs a node of the image keeps busy all the time, idle or not (Cisco IOSv/IOL,
 some proprietary images spin on their CPU). Placement counts them as real CPUs of the Proxmox node, never
 overcommitted (orchestrator.placement); other vCPUs share the node's CPUs by NODE_CPU_OVERCOMMIT. An iou node takes
@@ -137,6 +142,16 @@ class Credential(Strict):
     note: Note | None = None
 
 
+OsFamily = Literal["linux", "windows", "routeros", "ios", "vpcs", "other"]
+
+
+class OsInfo(Strict):
+    """The system of an image (CONTRACTS 2.6): its family and, optionally, its name and version."""
+
+    family: OsFamily
+    name: str | None = Field(default=None, min_length=1, max_length=80, pattern=LINE_PATTERN)
+
+
 class SlotOptions(Strict):
     """NodeSpec fields of the slot that belong to the image, never to a lab from Moodle."""
 
@@ -179,6 +194,7 @@ class Image(Strict):
     busy_cpus: int = Field(default=0, strict=True, ge=0, le=16)  # CPUs a node keeps busy all the time (placement)
     iso_source: str | None = Field(default=None, pattern=ISO_PATH_PATTERN)  # CONTRACTS 2.12
     iso_target: bool = Field(default=False, strict=True)
+    os: OsInfo | None = None  # CONTRACTS 2.6, the prompts for a neural network
     credentials: list[Credential] = Field(default_factory=list, max_length=4)  # CONTRACTS 2.6, node card
     about: About | None = None  # CONTRACTS 2.6, node card
     sha256: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
@@ -240,6 +256,12 @@ class Image(Strict):
             raise ValueError("iso_source is for qemu images with a guest agent and without uplink_port")
         if self.iso_target and (self.kind != "qemu" or self.uplink_port is not None):
             raise ValueError("iso_target is for qemu images without uplink_port")
+        if self.os is not None and self.os.family != (self.os_family or self.os.family):
+            raise ValueError(f"os.family of this image is {self.os_family}")
+        if self.os is not None and self.kind == "qemu" and self.os.family in ("ios", "vpcs"):
+            raise ValueError("os.family ios is for iou and vpcs for vpcs images")
+        if self.os is not None and self.os.family == "routeros" and self.net_config != "routeros":
+            raise ValueError("os.family routeros needs net_config routeros")
         if self.slot.cli_prompt is not None:
             try:
                 pattern = re.compile(self.slot.cli_prompt.encode())
@@ -265,6 +287,25 @@ class Image(Strict):
     def preconfig(self) -> bool:
         """Whether the lab constructor can set the network of a node with this image."""
         return self.kind == "vpcs" or self.net_config is not None
+
+    @property
+    def os_family(self) -> str | None:
+        """The family of the system that the image itself tells: by its kind and its network mechanism."""
+        if self.kind == "iou":
+            return "ios"
+        if self.kind == "vpcs":
+            return "vpcs"
+        if self.net_config == "routeros":
+            return "routeros"
+        if self.net_config in MECHANISMS:
+            return "linux"
+        return None
+
+    def os_public(self) -> dict | None:
+        """The system as the plugin gets it: the catalog's own, else the family the image tells, else nothing."""
+        if self.os is not None:
+            return self.os.model_dump(exclude_none=True)
+        return {"family": self.os_family} if self.os_family else None
 
     def card(self) -> dict:
         """What the node card shows about the image: its default accounts and a word about its system."""
@@ -292,6 +333,7 @@ class Image(Strict):
             **({"iso_target": True} if self.iso_target else {}),
             **({"extra_disks": {"max": MAX_EXTRA_DISKS, "size_gb": dict(EXTRA_DISK_GB)}} if self.extra_disks else {}),
             **({"extra_consoles": {"max": MAX_EXTRA_CONSOLES}} if self.extra_consoles else {}),
+            **({"os": self.os_public()} if self.os_public() else {}),
             **self.card(),
             **({"derived": self.derived, "featured": self.featured, "retired": self.retired} if self.derived else {}),
         }
