@@ -321,6 +321,7 @@ $string['ed_version'] = 'Опубликована версия {$a}';
 $string['ed_vlaninvalid'] = 'VLAN: число от 2 до 4094, кроме 1002–1005.';
 $string['ed_warning_gateway_not_configured'] = 'настраивается только маршрутизатор Cisco IOL: этот адрес студент задаёт маршрутизатору сам';
 $string['ed_warning_hostname_not_set'] = 'имя не годится для hostname Cisco (первая буква, дальше буквы, цифры и «-», не длиннее 63): устройство останется со стандартным именем';
+$string['ed_warning_shell_assumed'] = 'менеджер лаб не знает, какая система в госте (у образа нет net_config): шаг выполнится как /bin/sh. Для MikroTik RouterOS укажите оболочку routeros';
 $string['ed_warning_switch_not_configured'] = 'настраиваются только коммутаторы Cisco IOL: VLAN на остальных коммутаторах пути задаёт студент';
 $string['ed_warnings'] = 'Примечания';
 $string['eventlabrejected'] = 'Менеджер лаб отклонил лабу';

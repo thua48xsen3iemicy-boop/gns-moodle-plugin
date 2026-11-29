@@ -2,6 +2,7 @@
 
 import copy
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -155,6 +156,22 @@ def test_an_iol_node_with_steps_but_no_ios_hostname_is_warned():
     assert [w["code"] for w in warnings] == ["hostname_not_set"]
 
 
+def test_a_step_on_a_guest_the_catalog_does_not_know_is_warned_about_its_shell():
+    # SW1 (linux-switch) has a guest agent and no net_config: the manager cannot tell a RouterOS guest from it.
+    lab = lab_with([step(id="a", node="SW1"), step(id="b", node="SW1", shell="sh"), step(id="c", node="MT1", run=":put 1"),
+                    step(id="d", node="PC1")])
+    warnings = check(lab, ALL_IMAGES, ALL).warnings
+    assert [(w["path"], w["code"]) for w in warnings] == [("setup[0].shell", "shell_assumed")]
+    assert "SW1" in warnings[0]["message"] and "routeros" in warnings[0]["message"]
+
+
+def test_a_step_that_does_not_fit_with_its_wrapper_is_too_large():
+    letters = "\n".join(labsetup.EOFS) + "\n"  # Every one-letter end is a line of the step: the end takes two letters
+    run = letters + "#" * (labsetup.MAX_RUN_BYTES - len(letters))
+    assert problems(lab_with([step(run=run)])) == [("setup[0].run", "too_large")]
+    check(lab_with([step(run=run[:-2])]), ALL_IMAGES, ALL)
+
+
 # ---------------------------------------------------------------- compilation
 
 def test_no_steps_no_change_of_the_ticket():
@@ -177,7 +194,7 @@ def test_qemu_steps_follow_the_segments_in_order():
         {"command": labsetup.wrap(STEPS[0], "sh"), "timeout_seconds": 90},
         {"command": labsetup.wrap(STEPS[3], "sh"), "timeout_seconds": 60},
     ]
-    assert provisioning[-2]["command"].startswith("e=$(mktemp)||")
+    assert provisioning[-2]["command"].startswith('e=$(mktemp)\nsh -c "$(cat<<\\G\n')
     assert "\n" + STEPS[0]["run"] + "\n" in provisioning[-2]["command"]
     slot_models().DeployTicket.model_validate(ticket(check(lab_with(STEPS), ALL_IMAGES, ALL).definition))
 
@@ -218,13 +235,46 @@ def test_vpcs_steps_follow_the_address():
     assert nodes["PC4"]["startup_script"] == "set pcname X\nip dns 8.8.8.8\n"  # After what the image runs
 
 
-def run_sh(command):
-    return subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=30)
+SHELLS = [sh for sh in ("dash", "bash", "busybox") if shutil.which(sh)]
 
 
-def test_the_sh_wrapper_keeps_the_exit_code_and_ends_stderr_with_the_marker():
+def run_sh(command, sh="sh"):
+    argv = ["busybox", "sh"] if sh == "busybox" else [sh]
+    return subprocess.run([*argv, "-c", command], capture_output=True, text=True, timeout=30)
+
+
+@pytest.mark.parametrize("sh", SHELLS)
+def test_a_step_the_shell_cannot_parse_still_ends_with_the_marker(sh):
+    failed = run_sh(labsetup.wrap(step(id="syntax", run="if true; then\n  echo never"), "sh"), sh)
+    assert failed.returncode == 2 and failed.stdout == ""
+    last = failed.stderr.splitlines()[-1]
+    assert last.startswith("gns3lab-setup syntax exit 2: ") and "syntax error" in last.lower(), last
+    found = labsetup.failure(f"Mandatory provisioning command failed (exit 2) on node PC1: {last}",
+                             {"setup": [{"id": "syntax", "node": "PC1", "run": "x"}]})
+    assert found["step"] == "syntax" and found["exit_code"] == 2
+
+
+@pytest.mark.parametrize("sh", SHELLS)
+def test_the_step_reaches_its_shell_as_it_is_written(sh):
+    run = ("printf '%s\\n' \"$0\" ')' '`x`' \"\\$HOME\"\nG\n"
+           "cat <<'EOF'\n$(not run) ${x}\nEOF\nexit 0\n")
+    ok = run_sh(labsetup.wrap(step(run=run.replace("G\n", "true\n")), "sh"), sh)
+    assert ok.returncode == 0 and ok.stderr == ""
+    assert ok.stdout.splitlines()[1:] == [")", "`x`", "$HOME", "$(not run) ${x}"]
+    assert labsetup.eof_of("G\nH\nx") == "I" and labsetup.eof_of("echo G") == "G"
+    assert labsetup.eof_of("\n".join(labsetup.EOFS + "1")) == "G1"
+
+
+@pytest.mark.parametrize("sh", SHELLS)
+def test_a_step_with_a_line_like_the_end_of_the_here_document(sh):
+    ok = run_sh(labsetup.wrap(step(run="cat <<G\nfirst\nG\necho after"), "sh"), sh)
+    assert ok.returncode == 0 and ok.stdout == "first\nafter\n"
+
+
+@pytest.mark.parametrize("sh", SHELLS)
+def test_the_sh_wrapper_keeps_the_exit_code_and_ends_stderr_with_the_marker(sh):
     failed = run_sh(labsetup.wrap(step(id="web", run="echo out\necho noise >&2\necho 'E: no nginx' >&2\nexit 100"),
-                                  "sh"))
+                                  "sh"), sh)
     assert failed.returncode == 100 and failed.stdout == "out\n"
     last = [line for line in failed.stderr.splitlines() if line.strip()][-1]
     assert last == "gns3lab-setup web exit 100: E: no nginx"
@@ -234,9 +284,9 @@ def test_the_sh_wrapper_keeps_the_exit_code_and_ends_stderr_with_the_marker():
     definition["setup"][0]["id"] = "web"
     assert labsetup.failure(text, definition) == {"step": "web", "node": "PC1", "exit_code": 100,
                                                   "message": "E: no nginx"}
-    ok = run_sh(labsetup.wrap(step(run="set -e\ncd /\necho fine >&2\nexit 0"), "sh"))
+    ok = run_sh(labsetup.wrap(step(run="set -e\ncd /\necho fine >&2\nexit 0"), "sh"), sh)
     assert ok.returncode == 0 and ok.stderr == "fine\n"  # A step that passes: nothing added
-    quiet = run_sh(labsetup.wrap(step(id="q", run="false"), "sh"))
+    quiet = run_sh(labsetup.wrap(step(id="q", run="false"), "sh"), sh)
     assert quiet.returncode == 1 and quiet.stderr.splitlines()[-1] == "gns3lab-setup q exit 1: "
 
 

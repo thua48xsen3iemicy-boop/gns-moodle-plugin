@@ -15,9 +15,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MARKER = "gns3lab-setup"
-SH_WRAPPER = ('e=$(mktemp)||e=/tmp/gns3lab$$\n(\n{run}\n)2>$e\n'
+EOFS = "GHIJKLMNOPQRSTUVWXYZ"
+SH_WRAPPER = ('e=$(mktemp)\nsh -c "$(cat<<\\{eof}\n{run}\n{eof}\n)" 2>$e\n'
               'c=$?;cat $e>&2;[ $c = 0 ]||printf \'\\n%s\\n\' "' + MARKER + ' {id} exit $c: '
-              '$(grep . $e|tail -1|cut -c-100)">&2;rm -f $e;exit $c\n')
+              '$(grep . $e|tail -1|cut -c-100)">&2;rm -f $e;exit $c')
 ROUTEROS_WRAPPER = ':do {{\n{run}\n}} on-error={{:error "' + MARKER + ' {id} exit 1"}}\n'
 
 
@@ -25,9 +26,21 @@ def load(name):
     return json.loads((HERE / name).read_text(encoding="utf-8"))
 
 
+def eof_of(run):
+    lines = set(run.split("\n"))
+    for eof in EOFS:
+        if eof not in lines:
+            return eof
+    n = 1
+    while f"G{n}" in lines:
+        n += 1
+    return f"G{n}"
+
+
 def wrap(step):
-    template = ROUTEROS_WRAPPER if step.get("shell") == "routeros" else SH_WRAPPER
-    return template.format(run=step["run"], id=step["id"])
+    if step.get("shell") == "routeros":
+        return ROUTEROS_WRAPPER.format(run=step["run"], id=step["id"])
+    return SH_WRAPPER.format(run=step["run"], id=step["id"], eof=eof_of(step["run"]))
 
 
 def steps(node):

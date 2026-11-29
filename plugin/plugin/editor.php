@@ -112,7 +112,7 @@ $codes = [
     'unknown_rule', 'group_overlap', 'bad_range', 'script_node_unsupported', 'shell_mismatch', 'bad_regex',
     'unknown_reference', 'setup_node_unsupported',
 ];
-$warningcodes = ['gateway_not_configured', 'switch_not_configured', 'hostname_not_set'];
+$warningcodes = ['gateway_not_configured', 'switch_not_configured', 'hostname_not_set', 'shell_assumed'];
 foreach ($keys as $key) {
     $strings[$key] = get_string($key, 'gns3lab');
 }

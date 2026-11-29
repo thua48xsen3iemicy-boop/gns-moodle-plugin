@@ -321,6 +321,7 @@ $string['ed_version'] = 'Published version {$a}';
 $string['ed_vlaninvalid'] = 'VLAN: a number from 2 to 4094 except 1002–1005.';
 $string['ed_warning_gateway_not_configured'] = 'only a Cisco IOL router is set up by the lab: the student sets this address on the router';
 $string['ed_warning_hostname_not_set'] = 'the name is not a Cisco hostname (a letter first, then letters, digits and “-”, 63 characters at most): the device keeps its default name';
+$string['ed_warning_shell_assumed'] = 'the lab manager does not know the guest of this device (its image has no net_config): the step runs as /bin/sh. For a MikroTik RouterOS guest set the shell to routeros';
 $string['ed_warning_switch_not_configured'] = 'only Cisco IOL switches are set up by the lab: the student sets the VLAN on the other switches on the way';
 $string['ed_warnings'] = 'Notes';
 $string['eventlabrejected'] = 'Lab refused by the lab manager';
