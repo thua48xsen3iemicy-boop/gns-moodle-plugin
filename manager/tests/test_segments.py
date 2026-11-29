@@ -265,6 +265,8 @@ def test_net_config_in_the_catalog(tmp_path):
     assert Image.model_validate({**base, "net_config": "networkd"}).public()["preconfig"] is True
     assert Image.model_validate({**base, "net_config": "routeros"}).public()["preconfig"] is True  # MikroTik CHR
     assert Image.model_validate(base).public()["preconfig"] is False
-    assert "net_config" not in Image.model_validate({**base, "net_config": "networkd"}).public()
+    # The mechanism itself is public since 0.45.0: the prompts of the plugin name it (test_image_os.py)
+    assert Image.model_validate({**base, "net_config": "networkd"}).public()["net_config"] == "networkd"
+    assert "net_config" not in Image.model_validate(base).public()
     assert IMAGES["vpcs"].public()["preconfig"] and IMAGES["debian12"].public()["preconfig"]
     assert not IMAGES["linux-switch"].public()["preconfig"] and not IMAGES["cisco-iou-l2"].public()["preconfig"]
