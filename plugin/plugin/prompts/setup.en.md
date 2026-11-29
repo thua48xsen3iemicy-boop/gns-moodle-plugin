@@ -20,10 +20,12 @@ Answer with one JSON object, no explanations and no Markdown: {"setup": [ ... ]}
   - "run" — the script. Up to 8000 bytes. Runs as root. Linux: POSIX sh (/bin/sh, not bash); RouterOS: a RouterOS script;
   - "shell" — "sh" (Linux) or "routeros" (MikroTik RouterOS). Always give it: the "shell" of the device in the
     description of the lab below;
-  - "timeout" — seconds, 1…120, 60 by default. All steps together — at most 600.
+  - "timeout" — seconds, 1…120, 60 by default. All steps together — at most 600. Leave a margin: a step that does not
+    finish in its "timeout" fails the lab with no clear reason.
 - On Cisco IOL (switches and routers) and VPCS:
   - "config" — lines: startup-config lines on IOL, VPCS commands on VPCS, one per line. Printable ASCII and line feeds
-    only. They have no "run", "shell" or "timeout".
+    only. They have no "run", "shell" or "timeout". The whole configuration of a device with its steps — up to 65536
+    characters on IOL, up to 4096 on VPCS.
 
 At most 30 steps. No other fields.
 
@@ -37,24 +39,31 @@ At most 30 steps. No other fields.
   "enable", "configure terminal", "write memory" or "end". IOS silently skips wrong lines — be exact.
 - The addresses of the segments are already set (except segments "configured by the student"): do not repeat them,
   change them only on purpose, when the task says so.
-- The Internet only through the lab's "Internet" device, and only if there is one. What the image already has is more
+- The Internet only through the lab's device with "internet": true, and only if there is one. What the image already has is more
   reliable: do not install packages you can do without.
 - A script that exits with a non-zero code stops the lab: the student does not get it. Do not hide errors that matter,
-  and do not fail on ones that do not.
+  and do not fail on ones that do not. The teacher sees the exit code and the last non-empty line of the step's stderr
+  (up to 100 characters): before "exit 1" write the reason to stderr — echo "no nginx package" >&2. On RouterOS no reason
+  is seen, only that the step failed (:error).
+- A script runs with no terminal and nobody to answer: no questions and no pagers — apt-get -y,
+  DEBIAN_FRONTEND=noninteractive.
+- IOL "config" is added to a configuration that already has the hostname (the device's name) and the addresses of the
+  segments: do not repeat them.
 
 ## The lab
 
-The devices of the lab, each with:
+The devices of the lab, in the order they are set up. Each with:
 
 - "image" — the image; "os" — the system: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other") and "name" —
   which one exactly; null — the system is unknown (most likely Linux);
+- "internet": true — the lab's way to the Internet (the provider); its external port is not in "interfaces";
 - "step" — what a step on it is made of: "run" (a script, with its "shell") or "config"; null — it takes no steps
   (Windows takes none yet);
 - "interfaces" — the ports that are cabled or belong to a segment:
   - "port" — the port in GNS3, "adapter" — the number of the device's network card, from 0;
   - "peer" — the device and port at the other end of the cable (null — no cable, the port is only in a segment);
   - "segment" and "address" — the segment and the address of the interface by the plan of the segment;
-  - "guest" — the name of the interface inside the device (IOS, RouterOS). No "guest" (Linux, Windows) — the name is not
+  - "guest" — the name of the interface inside the device (IOS; the default name on RouterOS). No "guest" (Linux, Windows) — the name is not
     known beforehand, and with "random_ifnames": true it is random. Do not guess eth0 or ens3: find the interface by
     "adapter" — adapter N is the N-th (from 0) physical network card by ascending MAC. In sh (put the number for N):
     `IF=$(for p in /sys/class/net/*; do case $(readlink -f "$p") in */virtual/*) continue;; esac; [ "$(cat "$p/type")" = 1 ] && echo "$(cat "$p/address") ${p##*/}"; done | sort | sed -n "$((N + 1))p" | cut -d" " -f2)`
