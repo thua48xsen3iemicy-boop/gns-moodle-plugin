@@ -42,11 +42,17 @@ MESSAGE_CHARS = 100  # Of the step's stderr line in the marker: the marker stays
 # The marker in the error text of the slot: "... on node SRV1: gns3lab-setup web exit 100: E: Unable to locate ..."
 MARKER_RE = re.compile(r"\bgns3lab-setup ([a-z0-9][a-z0-9_-]{0,31}) exit (-?\d{1,6})(?::[ ]?(.*))?")
 
-# /bin/sh: the step runs in a subshell (its `exit`, `set -e` and `cd` stay inside), its stderr goes through a file so
-# that the last line can be repeated in the marker, the marker is the last line of stderr, the exit code is kept.
-SH_WRAPPER = ('e=$(mktemp)||e=/tmp/gns3lab$$\n(\n{run}\n)2>$e\n'
+EOFS = "GHIJKLMNOPQRSTUVWXYZ"  # Ends of the here-document of the sh wrapper
+# /bin/sh: the step is the -c script of a shell of its own (its `exit`, `set -e` and `cd` stay inside), taken from a quoted
+# here-document. A step the shell cannot parse (a missing `fi`) fails in that shell with exit 2 ("sh: 3: Syntax error: …"),
+# and the wrapper, parsed already, still prints the marker; inside `( … )` the syntax error took the wrapper with it.
+# The stderr of the step goes through a file so that its last line can be repeated in the marker, the marker is the
+# last line of stderr, the exit code is kept. `{eof}` ends the here-document: the shortest word that is not a line of the
+# step (eof_of()). With a one-letter end and an `id` of 32 the wrapper takes all 192 characters the slot leaves next to
+# 8000 bytes of `run`: `mktemp` has no fallback (it is in coreutils and in busybox), the script has no final line feed.
+SH_WRAPPER = ('e=$(mktemp)\nsh -c "$(cat<<\\{eof}\n{run}\n{eof}\n)" 2>$e\n'
               'c=$?;cat $e>&2;[ $c = 0 ]||printf \'\\n%s\\n\' "' + MARKER + ' {id} exit $c: '
-              '$(grep . $e|tail -1|cut -c-' + str(MESSAGE_CHARS) + ')">&2;rm -f $e;exit $c\n')
+              '$(grep . $e|tail -1|cut -c-' + str(MESSAGE_CHARS) + ')">&2;rm -f $e;exit $c')
 # RouterOS: an error of the script is caught and raised again as the marker. RouterOS gives no exit code (the slot
 # reports -1) and `on-error` does not get the original message: the marker says `exit 1` and carries no text.
 ROUTEROS_WRAPPER = ':do {{\n{run}\n}} on-error={{:error "' + MARKER + ' {id} exit 1"}}\n'
@@ -149,6 +155,9 @@ def check(raw, *, nodes: dict, known: set, problem) -> list:
                 bad("run", "bad_type", "non-empty string")
             elif len(run.encode()) > MAX_RUN_BYTES:
                 bad("run", "too_large", f"at most {MAX_RUN_BYTES} bytes")
+            elif len(wrap({"run": run, "id": "x" * 32}, "sh")) > MAX_COMMAND:
+                # Only a step with all the one-letter lines G..Z takes a longer end of the here-document (eof_of()).
+                bad("run", "too_large", f"at most {MAX_RUN_BYTES} bytes with the wrapper of the step")
             shell = item.get("shell")
             if shell is not None:
                 if shell not in SHELLS:
@@ -191,10 +200,25 @@ def shell_of(step: dict, family) -> str:
     return step.get("shell") or family or "sh"
 
 
+def eof_of(run: str) -> str:
+    """The end of the here-document of a step: the first of `G`…`Z`, then `G1`, `G2`…, that is not a line of the step.
+
+    A step that has the one-letter lines takes a longer end and may not fit the slot: check() refuses it (too_large)."""
+    lines = set(run.split("\n"))
+    for eof in EOFS:
+        if eof not in lines:
+            return eof
+    n = 1
+    while f"G{n}" in lines:
+        n += 1
+    return f"G{n}"
+
+
 def wrap(step: dict, shell: str) -> str:
     """The provisioning command of a `run` step: the script with the failure marker (module docstring)."""
-    template = ROUTEROS_WRAPPER if shell == "routeros" else SH_WRAPPER
-    return template.format(run=step["run"], id=step["id"])
+    if shell == "routeros":
+        return ROUTEROS_WRAPPER.format(run=step["run"], id=step["id"])
+    return SH_WRAPPER.format(run=step["run"], id=step["id"], eof=eof_of(step["run"]))
 
 
 def lines_of(steps) -> list:

@@ -395,6 +395,14 @@ def check(lab, images: dict, limits, *, overhead_mb: int = 1024) -> LabDef:
         configured = set(segments_mod.ios_plans(definition, images))
     if out_setup:
         setup_problems(definition, images, preset)
+        families = labsetup.step_nodes(out_nodes, images)
+        for k, step in enumerate(out_setup):  # Indexes of `setup` as sent: every step is sound when we get here
+            if "run" in step and "shell" not in step and families[step["node"]]["family"] is None:
+                # The slot asks the guest and runs a RouterOS guest's command as a RouterOS script: a step wrapped for
+                # /bin/sh would fail there. The catalog tells the guest by `net_config`; without it, `shell` does.
+                warn(f"setup[{k}].shell", "shell_assumed",
+                     f"the image of {step['node']} has no net_config: the step runs as /bin/sh; "
+                     "a MikroTik RouterOS guest needs shell \"routeros\" (or net_config \"routeros\" in the catalog)")
         configured |= {n["name"] for n in out_nodes
                        if images[n["image"]].kind == "iou" and n["name"] in labsetup.by_node(definition)}
     if configured:
