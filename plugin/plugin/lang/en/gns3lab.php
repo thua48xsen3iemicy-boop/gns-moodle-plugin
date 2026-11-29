@@ -511,6 +511,7 @@ $string['privacy:metadata:gns3labmanager:courseid'] = 'The course id of the acti
 $string['privacy:metadata:gns3labmanager:instanceid'] = 'The activity id, to find the student\'s project.';
 $string['privacy:metadata:gns3labmanager:userid'] = 'The user id, to run and keep the lab of this user.';
 $string['privacy:reveal'] = 'Uncovered on the scheme';
+$string['publishbusy'] = 'A lab with the same devices and links is being published right now. Publish again in a moment.';
 $string['resetchecks'] = 'Delete auto-check runs and their grades';
 $string['resetchecksdone'] = 'Auto-check runs and their grades deleted';
 $string['resetwork'] = 'Delete the students\' labs on the lab manager';

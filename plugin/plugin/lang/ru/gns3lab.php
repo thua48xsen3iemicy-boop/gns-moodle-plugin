@@ -511,6 +511,7 @@ $string['privacy:metadata:gns3labmanager:courseid'] = 'ID курса актив�
 $string['privacy:metadata:gns3labmanager:instanceid'] = 'ID активности, чтобы найти проект студента.';
 $string['privacy:metadata:gns3labmanager:userid'] = 'ID пользователя, чтобы запускать и хранить его лабу.';
 $string['privacy:reveal'] = 'Открыто на схеме';
+$string['publishbusy'] = 'Прямо сейчас публикуется лаба с такими же устройствами и связями. Опубликуйте ещё раз через несколько секунд.';
 $string['resetchecks'] = 'Удалить прогоны автопроверок и их оценки';
 $string['resetchecksdone'] = 'Прогоны автопроверок и их оценки удалены';
 $string['resetwork'] = 'Удалить лабы студентов на менеджере лаб';
