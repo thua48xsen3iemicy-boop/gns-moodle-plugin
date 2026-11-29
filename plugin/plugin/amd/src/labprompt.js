@@ -15,7 +15,7 @@
 
 /**
  * The lab as the prompts for a neural network tell it ([[LAB]] of prompts/checks.*.md and prompts/setup.*.md): every device
- * with its system and the interfaces it is cabled by, each with its peer, its segment and address, and its name in the
+ * with its system (and `internet: true` on the provider of the lab) and the interfaces it is cabled by, each with its peer, its segment and address, and its name in the
  * guest where the name is known; then the segments with their planned addresses.
  *
  * Pure functions without DOM access. The checks block (checksform.js: lab editor and activity form) and the setup block
@@ -160,7 +160,8 @@ export const promptLab = (lab, extra = () => ({})) => {
       return item;
     }).filter(Boolean);
     return Object.assign({name: n.name, image: n.image || "", kind: n.kind || "", category: n.category || "", os},
-      extra(n), n.random_ifnames ? {random_ifnames: true} : {}, {interfaces});
+      Number.isInteger(n.uplink_port) ? {internet: true} : {}, extra(n), n.random_ifnames ? {random_ifnames: true} : {},
+      {interfaces});
   });
   return segments.length ? {nodes: out, segments} : {nodes: out};
 };

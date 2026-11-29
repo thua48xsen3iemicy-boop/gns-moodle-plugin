@@ -119,8 +119,10 @@ scenario('interfaces: only cabled or segment ports, with the peer and the name i
     assert.deepEqual(by.get('BOX').interfaces, [], 'a device without cables has no interfaces');
 });
 
-scenario('the external port of the provider is not an interface of the lab', () => {
+scenario('the provider is marked as the way to the Internet, without its external port', () => {
     assert.deepEqual(by.get('ISP').interfaces.map(i => i.adapter), [1]);
+    assert.equal(by.get('ISP').internet, true);
+    assert.equal('internet' in by.get('GW'), false);
 });
 
 scenario('segment addresses by the plan: gateway last, members from .1, a fixed host keeps its number', () => {
