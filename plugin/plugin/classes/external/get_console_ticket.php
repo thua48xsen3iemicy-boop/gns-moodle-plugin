@@ -22,6 +22,7 @@ use core_external\external_single_structure;
 use core_external\external_value;
 use mod_gns3lab\local\lab_access;
 use mod_gns3lab\local\lab_definition;
+use mod_gns3lab\local\lab_library;
 use mod_gns3lab\local\manager_client;
 use mod_gns3lab\local\reveal;
 use mod_gns3lab\local\seat;
@@ -120,7 +121,13 @@ class get_console_ticket extends external_api {
     }
 
     /**
-     * Whether the node is closed to its owner: marked NOCONSOLE in the library lab of the activity, matched by name.
+     * Whether the node is closed to its owner: marked NOCONSOLE in the library lab the session runs, matched by name.
+     *
+     * The session runs the definition it was started with (its lab_def), not necessarily the version the activity points
+     * to now: a teacher may have chosen another version, renamed the node there or turned to a catalog lab meanwhile. So
+     * the closed nodes come from the published versions with the hash of the session. The version of the activity wins
+     * when it has that hash (the same lab for the lab manager, only the plugin's marks may differ); otherwise a node
+     * closed in any version with that hash stays closed. A session of a catalog lab (no lab_def) has no closed node.
      *
      * @param lab_access $access access to the activity
      * @param \stdClass $session running session
@@ -128,21 +135,48 @@ class get_console_ticket extends external_api {
      * @return bool
      */
     protected static function closed(lab_access $access, \stdClass $session, string $nodeid): bool {
-        global $DB;
-
-        if (empty($access->instance->labversionid) || has_capability('mod/gns3lab:observe', $access->context)) {
+        if (has_capability('mod/gns3lab:observe', $access->context)) {
             return false;
         }
-        $definition = $DB->get_field('gns3lab_lab_versions', 'definition', ['id' => $access->instance->labversionid]);
-        if (!is_string($definition) || $definition === '') {
+        $labdef = $session->lab_def ?? null;
+        if (!is_string($labdef) || $labdef === '') {
             return false;
         }
-        $closed = lab_definition::closed_names(lab_definition::decode($definition));
+        $closed = self::closed_names($access, $labdef);
         if (!$closed) {
             return false;
         }
         $names = reveal::live_ids($session)['nodes'];
         return in_array($names[$nodeid] ?? '', $closed, true);
+    }
+
+    /**
+     * Names of the closed nodes of the library lab with this hash (see closed()).
+     *
+     * @param lab_access $access access to the activity
+     * @param string $labdef lab_def of the session
+     * @return string[]
+     */
+    protected static function closed_names(lab_access $access, string $labdef): array {
+        global $DB;
+
+        $versions = $DB->get_records(
+            'gns3lab_lab_versions',
+            ['labdef' => \core_text::substr($labdef, 0, 80), 'status' => lab_library::PUBLISHED],
+            'id ASC',
+            'id, definition'
+        );
+        $current = (int) ($access->instance->labversionid ?? 0);
+        if (isset($versions[$current])) {
+            $versions = [$versions[$current]];
+        }
+        $closed = [];
+        foreach ($versions as $version) {
+            if (is_string($version->definition) && $version->definition !== '') {
+                $closed = array_merge($closed, lab_definition::closed_names(lab_definition::decode($version->definition)));
+            }
+        }
+        return array_values(array_unique($closed));
     }
 
     /**

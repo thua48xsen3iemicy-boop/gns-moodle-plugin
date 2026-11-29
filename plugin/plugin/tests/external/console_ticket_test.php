@@ -234,4 +234,95 @@ final class console_ticket_test extends \advanced_testcase {
             $this->assertSame('managererror_node_not_running', $e->errorcode);
         }
     }
+
+    /**
+     * A published library version whose node closed to students is named as given.
+     *
+     * @param string $labdef hash of the lab manager
+     * @param string|null $closed name of the closed node, null for none
+     * @return int version id
+     */
+    protected function published(string $labdef, ?string $closed): int {
+        global $DB;
+        $labid = $DB->insert_record('gns3lab_labs', (object) ['name' => 'Ring', 'timecreated' => time()]);
+        $def = fake_manager::lab();
+        $def['nodes'][0]['name'] = $closed ?? 'R1';
+        $def['links'][0]['a']['node'] = $def['nodes'][0]['name'];
+        if ($closed !== null) {
+            $def['nodes'][0]['noconsole'] = true;
+        }
+        $clean = \mod_gns3lab\local\lab_definition::from_json(json_encode($def), 'Ring');
+        return (int) $DB->insert_record('gns3lab_lab_versions', (object) [
+            'labid' => $labid,
+            'version' => 1,
+            'status' => \mod_gns3lab\local\lab_library::PUBLISHED,
+            'definition' => \mod_gns3lab\local\lab_definition::to_json($clean),
+            'labdef' => $labdef,
+            'timepublished' => time(),
+        ]);
+    }
+
+    /**
+     * The running session of a library lab with this hash.
+     *
+     * @param string $labdef lab_def of the session
+     */
+    protected function session_of(string $labdef): void {
+        $this->manager->on('GET', '/api/v1/sessions', 200, ['lab_ref' => null, 'lab_def' => $labdef] + fake_manager::session());
+    }
+
+    /**
+     * Points the activity to a library version, or to the catalog lab for 0.
+     *
+     * @param int $versionid version id, 0 for the catalog lab
+     */
+    protected function activity_runs(int $versionid): void {
+        global $DB;
+        $DB->set_field('gns3lab', 'labversionid', $versionid, ['id' => $this->lab->id]);
+        $DB->set_field('gns3lab', 'labref', $versionid ? '' : 'cisco-3x2', ['id' => $this->lab->id]);
+    }
+
+    /**
+     * Asks for a ticket that has to be refused as a closed console.
+     */
+    protected function assert_closed(): void {
+        try {
+            $this->ticket();
+            $this->fail('No exception');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('consoleclosed', $e->errorcode);
+        }
+        $this->assertSame([], $this->manager->requests_to('POST', self::TICKETS));
+    }
+
+    public function test_a_closed_node_is_refused_to_its_owner(): void {
+        $this->activity_runs($this->published('sha256:aaaa', 'SW1'));
+        $this->session_of('sha256:aaaa');
+        $this->setUser($this->student);
+        $this->assert_closed();
+        $this->assertFalse($this->ticket(fake_manager::NODE_VNC)['readonly'], 'another node of the lab stays open');
+    }
+
+    public function test_the_session_keeps_the_closed_nodes_of_its_version_after_the_activity_changes_it(): void {
+        $this->published('sha256:aaaa', 'SW1');
+        // The teacher picks another version where the same node is renamed and still closed.
+        $this->activity_runs($this->published('sha256:bbbb', 'GW'));
+        $this->session_of('sha256:aaaa');
+        $this->setUser($this->student);
+        $this->assert_closed();
+
+        // Or turns to a catalog lab: the running session is still the library lab.
+        $this->activity_runs(0);
+        $this->assert_closed();
+    }
+
+    public function test_the_version_of_the_activity_wins_when_it_is_the_same_lab_for_the_manager(): void {
+        $this->published('sha256:aaaa', 'SW1');
+        // A new version that only opens the console: the lab manager sees the same lab, the session goes on.
+        $this->activity_runs($this->published('sha256:aaaa', null));
+        $this->session_of('sha256:aaaa');
+        $this->setUser($this->student);
+
+        $this->assertFalse($this->ticket()['readonly']);
+    }
 }

@@ -140,6 +140,39 @@ final class lab_library_test extends \advanced_testcase {
         $this->assertCount(2, lab_definition::decode($draft->definition)['nodes']);
     }
 
+    public function test_a_refused_publication_keeps_the_checks_of_the_draft(): void {
+        [$labid, $def] = $this->lab();
+        $this->manager->with_info(['images', 'lab_definitions', 'activity-checks'], ['lab_formats' => ['gns3lab.lab/1']]);
+        $def['checks'] = ['format' => 'gns3lab.checks/1', 'network' => 'off'];
+        $def = lab_definition::from_json(json_encode($def), 'OSPF');
+        $this->manager->on('POST', '/api/v1/labs/validate', 422, [
+            'error' => 'lab_invalid',
+            'message' => '1 problem',
+            'problems' => [['path' => 'nodes[1].ram_mb', 'code' => 'out_of_range', 'message' => '512..2048']],
+        ]);
+
+        try {
+            lab_library::publish($labid, $def);
+            $this->fail('No exception');
+        } catch (manager_exception $e) {
+            $this->assertSame('lab_invalid', $e->remotecode);
+        }
+        [$request] = $this->manager->requests_to('POST', '/api/v1/labs/validate');
+        $this->assertArrayNotHasKey('checks', $request['body']['lab'], 'the checks belong to the activities');
+        $draft = lab_library::latest_version($labid);
+        $this->assertSame(lab_library::DRAFT, $draft->status);
+        $this->assertSame('off', lab_definition::decode($draft->definition)['checks']['network']);
+
+        // Published at last, the version goes without them.
+        $this->manager->on('POST', '/api/v1/labs/validate', 200, [
+            'lab_def' => 'sha256:aaaa', 'resources' => ['cores' => 2, 'memory_mb' => 3072], 'warnings' => [],
+        ]);
+        $version = lab_library::publish($labid, $def);
+        $this->assertSame((int) $draft->id, (int) $version->id);
+        $this->assertArrayNotHasKey('checks', lab_definition::decode($version->definition));
+        $this->assertArrayNotHasKey('checks', lab_definition::decode(lab_library::get_version((int) $version->id)->definition));
+    }
+
     public function test_a_lab_in_use_cannot_be_deleted(): void {
         global $DB;
         [$labid, $def] = $this->lab();

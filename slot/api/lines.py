@@ -131,11 +131,20 @@ class LineHub:
             if self.hubs.get(hub.key) is hub:
                 del self.hubs[hub.key]
             for queue in list(hub.consoles):
-                self._drop(queue)
+                self._end(queue)
             hub.writer.close()
+
+    @classmethod
+    def _end(cls, queue):
+        """The line has ended: the console still reads what it has not taken yet, the last words of the node."""
+        try:
+            queue.put_nowait(None)
+        except asyncio.QueueFull:
+            cls._drop(queue)  # a console that stopped reading gets no tail either
 
     @staticmethod
     def _drop(queue):
+        """Ends a console that does not keep up: what it has not taken is lost."""
         while not queue.empty():
             queue.get_nowait()
         queue.put_nowait(None)  # the end of the console's output

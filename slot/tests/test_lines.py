@@ -321,3 +321,45 @@ def test_a_line_still_needs_the_console_token(line_node):
             pass
     assert exc.value.code == 1008
     assert server.connections == 0
+
+
+class _Socket:
+    """The reader of a line that gives its chunks, then the end of the file."""
+
+    def __init__(self, *chunks):
+        self.chunks = list(chunks)
+        self.closed = False
+
+    async def read(self, _size):
+        return self.chunks.pop(0) if self.chunks else b""
+
+    def close(self):
+        self.closed = True
+
+
+def _pump(queue_size, *chunks):
+    async def run():
+        hubs = lines.LineHub()
+        sock = _Socket(*chunks)
+        hub = lines._Hub(("p", "n", 1), sock, sock)
+        queue = asyncio.Queue(queue_size)
+        hub.consoles.append(queue)
+        hubs.hubs[hub.key] = hub
+        await hubs._pump(hub)
+        out = []
+        while not queue.empty():
+            out.append(queue.get_nowait())
+        return out, hubs.hubs, sock.closed
+
+    return asyncio.run(run())
+
+
+def test_the_end_of_a_line_keeps_the_output_the_console_has_not_read():
+    out, hubs, closed = _pump(lines.QUEUE_CHUNKS, b"Powering off\r\n", b"reboot: Power down\r\n")
+    assert out == [b"Powering off\r\n", b"reboot: Power down\r\n", None]
+    assert hubs == {} and closed
+
+
+def test_a_console_that_stopped_reading_loses_its_output_and_still_ends():
+    out, _, _ = _pump(2, b"a", b"b", b"c")  # the third chunk overflows: the console is dropped, then ended
+    assert out == [None]
