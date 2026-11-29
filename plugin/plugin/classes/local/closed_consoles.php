@@ -38,11 +38,32 @@ class closed_consoles {
      *
      * @param string $labdef lab_def of the definition
      * @param string[] $names names of its closed nodes, maybe none
+     * @throws \moodle_exception publishbusy when another publication of the hash holds it too long
      */
     public static function remember(string $labdef, array $names): void {
+        $labdef = self::key($labdef);
+        // Labs that differ for the plugin may have the same hash: their publications hold different locks of the library,
+        // and without this one the later write would lose the nodes the earlier one added (or both would insert the row).
+        $lock = \core\lock\lock_config::get_lock_factory('mod_gns3lab_closed_consoles')->get_lock('labdef-' . sha1($labdef), 10);
+        if (!$lock) {
+            throw new \moodle_exception('publishbusy', 'gns3lab');
+        }
+        try {
+            self::merge($labdef, $names);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Adds names to the row of the hash while the lock of the hash is held.
+     *
+     * @param string $labdef hash as the table keeps it
+     * @param string[] $names names of closed nodes
+     */
+    private static function merge(string $labdef, array $names): void {
         global $DB;
 
-        $labdef = self::key($labdef);
         $record = $DB->get_record(self::TABLE, ['labdef' => $labdef]);
         if ($record) {
             $known = self::decode($record->nodes);
