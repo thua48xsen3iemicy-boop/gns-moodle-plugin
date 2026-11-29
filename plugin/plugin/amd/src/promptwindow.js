@@ -101,7 +101,8 @@ export const open = o => {
         <label class="ed-prompt-field grow"><span class="form-label">${esc(t("_answer"))}</span><textarea data-prompt-answer
           class="form-control font-monospace" spellcheck="false" placeholder="${esc(t("_answer_placeholder"))}"></textarea></label>
         <div class="ed-prompt-field grow"><span class="form-label">${esc(t("_review"))}</span>
-          <div class="ed-ans-review"><p class="text-muted" data-answer-status role="status"></p><div data-answer-list></div></div></div>
+          <div class="ed-ans-review"><p class="text-muted" data-answer-status role="status"></p>
+            <div data-answer-list></div></div></div>
       </div>
       <p class="alert alert-warning mb-0" data-prompt-blocked role="status" hidden></p>
       <div class="ed-prompt-actions">
