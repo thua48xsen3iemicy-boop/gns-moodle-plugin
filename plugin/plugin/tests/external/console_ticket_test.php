@@ -252,6 +252,8 @@ final class console_ticket_test extends \advanced_testcase {
             $def['nodes'][0]['noconsole'] = true;
         }
         $clean = \mod_gns3lab\local\lab_definition::from_json(json_encode($def), 'Ring');
+        // What lab_library::publish() does with the answer of the lab manager.
+        \mod_gns3lab\local\closed_consoles::remember($labdef, \mod_gns3lab\local\lab_definition::closed_names($clean));
         return (int) $DB->insert_record('gns3lab_lab_versions', (object) [
             'labid' => $labid,
             'version' => 1,
@@ -324,5 +326,34 @@ final class console_ticket_test extends \advanced_testcase {
         $this->setUser($this->student);
 
         $this->assertFalse($this->ticket()['readonly']);
+    }
+
+    public function test_the_session_keeps_its_closed_nodes_after_its_lab_is_deleted(): void {
+        global $DB;
+        $old = $this->published('sha256:aaaa', 'SW1');
+        // The activity turns to a catalog lab, then the old lab, unused now, is deleted with its versions.
+        $this->activity_runs(0);
+        $labid = $DB->get_field('gns3lab_lab_versions', 'labid', ['id' => $old]);
+        \mod_gns3lab\local\lab_library::delete_lab((int) $labid);
+        $this->assertFalse($DB->record_exists('gns3lab_lab_versions', ['id' => $old]));
+        $this->session_of('sha256:aaaa');
+        $this->setUser($this->student);
+
+        $this->assert_closed();
+        $this->assertFalse($this->ticket(fake_manager::NODE_VNC)['readonly'], 'another node of the lab stays open');
+    }
+
+    public function test_a_session_of_a_lab_the_site_does_not_know_gets_no_console(): void {
+        $this->activity_runs($this->published('sha256:bbbb', null));
+        $this->session_of('sha256:zzzz');
+        $this->setUser($this->student);
+
+        try {
+            $this->ticket(fake_manager::NODE_VNC);
+            $this->fail('No exception');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('consolepolicyunknown', $e->errorcode);
+        }
+        $this->assertSame([], $this->manager->requests_to('POST', self::TICKETS));
     }
 }

@@ -267,5 +267,50 @@ function xmldb_gns3lab_upgrade($oldversion): bool {
         upgrade_mod_savepoint(true, 2026112800, 'gns3lab');
     }
 
+    if ($oldversion < 2026112901) {
+        // Closed consoles by the hash of the lab manager (docs/SPEC.md, "Лаба по SSH"): kept when the versions or the lab
+        // are deleted, so a running session does not lose them. Filled from the published versions there are.
+        $table = new xmldb_table('gns3lab_closed_consoles');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('labdef', XMLDB_TYPE_CHAR, '80', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('nodes', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL, null, null);
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_index('labdef', XMLDB_INDEX_UNIQUE, ['labdef']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+        $closed = [];
+        $versions = $DB->get_recordset_select(
+            'gns3lab_lab_versions',
+            "status = 'published' AND labdef IS NOT NULL",
+            null,
+            'id ASC',
+            'id, labdef, definition'
+        );
+        foreach ($versions as $version) {
+            $def = json_decode((string) $version->definition, true);
+            $names = $closed[$version->labdef] ?? [];
+            foreach (is_array($def['nodes'] ?? null) ? $def['nodes'] : [] as $node) {
+                if (is_array($node) && !empty($node['noconsole']) && is_string($node['name'] ?? null)) {
+                    $names[] = $node['name'];
+                }
+            }
+            $closed[$version->labdef] = array_values(array_unique($names));
+        }
+        $versions->close();
+        foreach ($closed as $labdef => $names) {
+            if (!$DB->record_exists('gns3lab_closed_consoles', ['labdef' => $labdef])) {
+                $DB->insert_record('gns3lab_closed_consoles', (object) [
+                    'labdef' => $labdef,
+                    'nodes' => json_encode($names),
+                    'timemodified' => time(),
+                ]);
+            }
+        }
+
+        upgrade_mod_savepoint(true, 2026112901, 'gns3lab');
+    }
+
     return true;
 }

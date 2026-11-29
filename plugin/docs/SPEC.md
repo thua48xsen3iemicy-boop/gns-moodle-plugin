@@ -170,7 +170,7 @@ Moodle никогда не держит WebSocket и не видит токен�
 | `mod_gns3lab_get_state` | `cmid`, `userid=0` | view; при чужом userid — observe + группы | `{"session": … или null, "preview": .gns3}`; 🆕 (0.21.0) `maintenance` `{state, startsat, message}` — из сессии, а без неё из `GET /api/v1/maintenance` (MUC `info`, 30 с); недоступный менеджер — `off`; 🆕 (0.51.0) у сессии с `SETUP_FAILED` — `setuperror` `{step, node, exitcode, message}`, только при observe (`docs/lab-setup.md` §3) |
 | `mod_gns3lab_start_session` | `cmid` | use | сессия |
 | `mod_gns3lab_stop_session` | `cmid`, `userid=0` | use (свою); observe — чужую, если владелец проекта решит, что можно (по умолчанию нельзя) | сессия |
-| `mod_gns3lab_get_console_ticket` | `cmid`, `nodeid`, `userid=0` | 🆕 (0.52.0) владельцу без observe — не к ноде с `noconsole` в версии лабы, с которой запущена сессия (`consoleclosed`, с 0.52.1 — по `lab_def` сессии, §«Лаба по SSH»); use для своей; observe + группы для чужой → `readonly=true` принудительно; для ноды `vnc` — 🆕 (0.49.0) и чужая, тоже `readonly` (экран без ввода, noVNC `viewOnly`); в режиме `fog` со стартовыми устройствами владельцу — отказ `nodenotfound` для устройства, которое не стартовое и не `node` / `known` в его маске | `{"ticket","gateway_url","expires_in"}` |
+| `mod_gns3lab_get_console_ticket` | `cmid`, `nodeid`, `userid=0` | 🆕 (0.52.0) владельцу без observe — не к ноде с `noconsole` в версии лабы, с которой запущена сессия (`consoleclosed`, с 0.52.1 — по `lab_def` сессии, §«Лаба по SSH»; хеш, неизвестный сайту, — `consolepolicyunknown` для всех нод, 0.52.2); use для своей; observe + группы для чужой → `readonly=true` принудительно; для ноды `vnc` — 🆕 (0.49.0) и чужая, тоже `readonly` (экран без ввода, noVNC `viewOnly`); в режиме `fog` со стартовыми устройствами владельцу — отказ `nodenotfound` для устройства, которое не стартовое и не `node` / `known` в его маске | `{"ticket","gateway_url","expires_in"}` |
 | `mod_gns3lab_get_activity_ticket` | `cmid`, `userid` | 🆕 (0.48.0) только observe + группы для чужой лабы: своя — отказ `consoleactivityobserver`; менеджер без `console-activity` — `consoleactivityunsupported`; лаба не `running` — `sessionnotrunning` | `{"ticket","gatewayurl","expiresin"}` — билет к `/console/activity` шлюза (manager CONTRACTS §6.3, `docs/teacher-dashboard.md` §15) |
 | `mod_gns3lab_list_students` | `cmid` | observe | студенты (с учётом групп) и статус их сессий |
 | `mod_gns3lab_get_facts` | `cmid`, `userid=0`, `sincerev=0` | view, затем как у `get_state` для чужого userid; сессию находит сервер | `{"available","changed","rev","generatedat","ttl","facts"}`: `facts` — документ `gns3lab.facts/1` строкой `PARAM_RAW`, пустой при `changed: false`; `available: false` — нет сессии или в её `features` нет `facts` |
@@ -453,7 +453,12 @@ H.264 через WebCodecs) ломает Babel-шаг `grunt amd`, теперь 
   (`gns3lab_lab_versions.labdef`), а не текущая версия активности. Если преподаватель выбрал другую версию (где нода
   переименована) или перевёл активность на лабу каталога, идущая сессия держит закрытыми ноды своей версии. Если у версии
   активности тот же хеш (для менеджера та же лаба, различаются только пометки плагина), решает она; иначе закрыта нода,
-  помеченная в любой версии с этим хешем. У сессии лабы каталога (`lab_def: null`) закрытых нод нет. Кто может `mod/gns3lab:observe` (преподаватель), и автор на странице авторского запуска консоль
+  помеченная в любой версии с этим хешем. У сессии лабы каталога (`lab_def: null`) закрытых нод нет.
+  🆕 (0.52.2) Закрытые ноды каждого опубликованного хеша хранятся отдельно от версий — таблица `gns3lab_closed_consoles`
+  (`classes/local/closed_consoles.php`). Её пополняет каждая публикация, а удаление лабы не трогает: в ней только имена нод.
+  Поэтому сессия сохраняет закрытые консоли, даже когда активность перевели на другую лабу, а старую удалили. Хеш, которого
+  в таблице нет, сайт не публиковал: владелец не получает билет ни к одной консоли такой сессии (`consolepolicyunknown`,
+  «остановите лабу и запустите снова»). При обновлении до 0.52.2 таблица заполняется из уже опубликованных версий. Кто может `mod/gns3lab:observe` (преподаватель), и автор на странице авторского запуска консоль
   видят: `allow_paste()` снимает и эту пометку.
 - **«Дополнительные терминалы»** — выбор «Нет / 1 / 2 / 3» у ноды образа с `extra_consoles` в каталоге (manager CONTRACTS
   §2.6, §6.4, менеджер 0.42.0, слот 0.31.0); поле ноды `extra_consoles` уходит менеджеру (0 — поля нет). Сессия отдаёт число

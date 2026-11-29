@@ -338,11 +338,12 @@ class _Socket:
 
 
 def _pump(queue_size, *chunks):
+    """Runs the pump of one line with a console that reads nothing until the end; returns what the console gets."""
     async def run():
         hubs = lines.LineHub()
         sock = _Socket(*chunks)
         hub = lines._Hub(("p", "n", 1), sock, sock)
-        queue = asyncio.Queue(queue_size)
+        queue = asyncio.Queue(queue_size + 1)  # as LineHub.join() makes it
         hub.consoles.append(queue)
         hubs.hubs[hub.key] = hub
         await hubs._pump(hub)
@@ -360,6 +361,13 @@ def test_the_end_of_a_line_keeps_the_output_the_console_has_not_read():
     assert hubs == {} and closed
 
 
-def test_a_console_that_stopped_reading_loses_its_output_and_still_ends():
+def test_a_full_console_still_reads_its_output_to_the_end():
+    chunks = [b"%d\n" % i for i in range(lines.QUEUE_CHUNKS)]
+    out, _, _ = _pump(lines.QUEUE_CHUNKS, *chunks)
+    assert out == chunks + [None]
+
+
+def test_a_console_that_stopped_reading_loses_its_output_and_still_ends(monkeypatch):
+    monkeypatch.setattr(lines, "QUEUE_CHUNKS", 2)
     out, _, _ = _pump(2, b"a", b"b", b"c")  # the third chunk overflows: the console is dropped, then ended
     assert out == [None]

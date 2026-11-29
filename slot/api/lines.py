@@ -28,6 +28,7 @@ SERIAL_DIR = Path("/opt/gns3/serial")
 MAX_LINES = 3  # the kernel makes four 8250 ports by default and ttyS0 is the node's console
 TIMEOUT = 5.0  # the queue and the getty command together
 # Output a console has not taken yet, in chunks: a browser that stops reading loses its console, not the others theirs.
+# Its queue has one place more, kept for the end of the output: a full console still reads its last chunks.
 QUEUE_CHUNKS = 1024
 
 
@@ -91,7 +92,7 @@ class LineHub:
                 reader, writer = await asyncio.open_unix_connection(str(socket_path(node_id, line)))
                 hub = self.hubs[key] = _Hub(key, reader, writer)
                 hub.task = asyncio.create_task(self._pump(hub))
-            queue = asyncio.Queue(QUEUE_CHUNKS)
+            queue = asyncio.Queue(QUEUE_CHUNKS + 1)
             hub.consoles.append(queue)
             return hub, queue
 
@@ -119,11 +120,11 @@ class LineHub:
                 if not data:
                     break
                 for queue in list(hub.consoles):
-                    try:
-                        queue.put_nowait(data)
-                    except asyncio.QueueFull:
+                    if queue.qsize() >= QUEUE_CHUNKS:
                         hub.consoles.remove(queue)  # this console stops reading; the others go on
                         self._drop(queue)
+                    else:
+                        queue.put_nowait(data)
         except (OSError, asyncio.IncompleteReadError):
             pass
         finally:
@@ -136,11 +137,13 @@ class LineHub:
 
     @classmethod
     def _end(cls, queue):
-        """The line has ended: the console still reads what it has not taken yet, the last words of the node."""
+        """The line has ended: the console still reads what it has not taken yet, the last words of the node.
+
+        The place kept for the end makes room for it after QUEUE_CHUNKS chunks; a full queue here is not expected."""
         try:
             queue.put_nowait(None)
         except asyncio.QueueFull:
-            cls._drop(queue)  # a console that stopped reading gets no tail either
+            cls._drop(queue)
 
     @staticmethod
     def _drop(queue):
