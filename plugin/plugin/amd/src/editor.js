@@ -1018,7 +1018,7 @@ export const init = (prefix) => {
   const promptNode = n => {
     const img = imageOf(n) || {}, uplink = uplinkOf(n);
     return {name: n.name, image: img.title || n.image, kind: img.kind || "", category: img.category || "",
-      os: img.os || null, guest: img.guest || "", uplink: uplink !== null, uplink_port: uplink,
+      os: img.os || null, guest: img.guest || "", net_config: img.net_config || null, uplink: uplink !== null, uplink_port: uplink,
       random_ifnames: !!n.random_ifnames,
       ports: portsOf(n).map(p => ({adapter: p.adapter, port: p.port, name: portName(n, p.adapter, p.port)}))};
   };

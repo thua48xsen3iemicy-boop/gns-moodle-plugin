@@ -52,13 +52,18 @@
 - Одна поломка должна давать одну ошибку: если проверка B бессмысленна без A, поставь B "needs": ["a"].
 - Адреса, VLAN, шлюзы и маршруты система проверяет сама по данным с устройств; скрипты нужны для того, чего она не видит:
   службы, файлы, конфигурация программ, доступ по ключам, ответы серверов.
+- Сохранённую настройку сети Linux читай по механизму устройства ("network" в "os", ниже) и только им: "ifupdown" —
+  /etc/network/interfaces и interfaces.d/; "networkmanager" — nmcli (nmcli -g ipv4.addresses,ipv4.dns connection show
+  <профиль>); "netplan" — /etc/netplan/*.yaml; "networkd" — /etc/systemd/network/*.network. Живое состояние одинаково
+  везде: ip -br addr, ip route, resolvectl status или /etc/resolv.conf.
 
 ## Лаба
 
 Устройства лабы, у каждого:
 
-- "image" — образ; "os" — система: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other") и "name" — какая
-  именно; null — система неизвестна (скорее всего Linux);
+- "image" — образ; "os" — система: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other"), "name" — какая
+  именно и у Linux "network" — чем настроена сеть: "ifupdown", "networkmanager", "netplan" или "networkd" (приёмы выше);
+  null — система неизвестна (скорее всего Linux);
 - "scripts" — можно ли запускать на нём скрипт, "shell" — оболочка для его скриптов;
 - "internet": true — выход лабы в интернет (провайдер); его внешнего порта в "interfaces" нет;
 - "interfaces" — порты, подключённые кабелем или входящие в сегмент:

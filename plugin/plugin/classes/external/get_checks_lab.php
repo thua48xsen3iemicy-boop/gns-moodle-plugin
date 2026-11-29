@@ -117,6 +117,8 @@ class get_checks_lab extends external_api {
                 ], 'System of the image (manager CONTRACTS 2.6)', VALUE_DEFAULT, ['family' => '', 'name' => '']),
                 'guest' => new external_value(PARAM_ALPHA, 'Guest the lab manager names (routeros), may be empty',
                     VALUE_DEFAULT, ''),
+                'netconfig' => new external_value(PARAM_ALPHA, 'How the guest configures its network, may be empty',
+                    VALUE_DEFAULT, ''),
                 'uplink' => new external_value(PARAM_INT, 'Adapter of the external port', VALUE_DEFAULT, null,
                     NULL_ALLOWED),
                 'randomifnames' => new external_value(PARAM_BOOL, 'Random interface names in the guest', VALUE_DEFAULT,

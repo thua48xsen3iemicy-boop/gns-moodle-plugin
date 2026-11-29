@@ -49,13 +49,41 @@ At most 30 steps. No other fields.
   DEBIAN_FRONTEND=noninteractive.
 - IOL "config" is added to a configuration that already has the hostname (the device's name) and the addresses of the
   segments: do not repeat them.
+- A segment sets only the address of an interface and the default route (on an IOL router also the gateway address).
+  Everything else is done by steps: DNS, NAT and masquerade, DHCP, static routes, the device name, the gateway address on
+  a MikroTik or Linux router.
+- Configure the network of Linux with the device's own mechanism ("network" in "os", below) and only with it — no checks
+  for "what if it is another one". Write to the files of the mechanism, not only with the ip command: the configuration
+  must survive a reboot.
+  - "ifupdown" — /etc/network/interfaces and interfaces.d/; apply: ifdown, then ifup of the interface. DNS —
+    /etc/resolv.conf (if it links into /run/systemd/resolve — a file in /etc/systemd/resolved.conf.d/ and a restart of
+    systemd-resolved);
+  - "networkmanager" — nmcli: the profile of the interface (nmcli -t -f NAME,DEVICE connection show), nmcli connection
+    modify … ipv4.method manual ipv4.addresses … ipv4.gateway … ipv4.dns …, then nmcli connection up;
+  - "netplan" — YAML in /etc/netplan/ (a file of your own, e.g. 90-lab.yaml, chmod 600), then netplan apply; DNS —
+    nameservers;
+  - "networkd" — a .network file in /etc/systemd/network/ ([Match] Name=…), then networkctl reload and networkctl
+    reconfigure of the interface; DNS — DNS= in [Network].
+  No "network" — the mechanism is unknown: configure what does not depend on it, or find the mechanism at the start of
+  the script.
+- MikroTik RouterOS:
+  - a step may start before the guest has brought its ports up (on a router without segments it is the first command).
+    Start by waiting: `:local t 0; :while ([:len [/interface ethernet find]] < N && $t < 90) do={:delay 1s; :set t ($t + 1)}`
+    (N — how many ports are needed), "timeout" — 120;
+  - the port of adapter N is the N-th (from 0) port by ascending MAC: that is how the system finds it. "guest" is the
+    default name and usually matches; the reliable way (put the number in place of N):
+    `:local macs ({}); :foreach i in=[/interface ethernet find] do={:set ($macs->[/interface ethernet get $i mac-address]) $i}; :local ids ({}); :foreach m,i in=$macs do={:set ids ($ids, $i)}; :local IF [/interface ethernet get [:pick $ids N] name]`
+  - adding the same thing again (an address, a rule, a user) is an error: remove [find …] first, or
+    :if ([:len [find …]] = 0) do={…};
+  - write the full path on every line (/ip address add …), no "menu" lines such as a lone /ip address.
 
 ## The lab
 
 The devices of the lab, in the order they are set up. Each with:
 
-- "image" — the image; "os" — the system: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other") and "name" —
-  which one exactly; null — the system is unknown (most likely Linux);
+- "image" — the image; "os" — the system: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other"), "name" —
+  which one exactly, and on Linux "network" — what configures its network: "ifupdown", "networkmanager", "netplan" or
+  "networkd" (the rules above); null — the system is unknown (most likely Linux);
 - "internet": true — the lab's way to the Internet (the provider); its external port is not in "interfaces";
 - "step" — what a step on it is made of: "run" (a script, with its "shell") or "config"; null — it takes no steps
   (Windows takes none yet);

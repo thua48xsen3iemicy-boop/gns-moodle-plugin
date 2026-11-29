@@ -477,6 +477,7 @@ const labOf = raw => !raw ? null : {
   /* the devices as labprompt.js takes them (checks_lab::context, get_checks_lab) */
   nodes: (Array.isArray(raw.nodes) ? raw.nodes : []).map(n => Object.assign({}, n, {
     os: n.os && n.os.family ? {family: n.os.family, ...(n.os.name ? {name: n.os.name} : {})} : null,
+    net_config: n.netconfig || null,
     uplink_port: Number.isInteger(n.uplink) ? n.uplink : null,
     random_ifnames: !!n.randomifnames,
     ports: Array.isArray(n.ports) ? n.ports : [],

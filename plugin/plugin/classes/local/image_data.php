@@ -53,13 +53,15 @@ class image_data {
             'capture' => new external_value(PARAM_BOOL, 'Capture allowed'),
             'uplink_port' => new external_value(PARAM_INT, 'Reserved external adapter', VALUE_OPTIONAL),
             'random_ifnames' => new external_value(PARAM_BOOL, 'Guest interface names can be random', VALUE_DEFAULT, false),
-            // The editor picks the shell of setup steps and the system in its prompts by these two (labprompt.js):
+            // The editor picks the shell of setup steps and the system in its prompts by these (labprompt.js):
             // left out here, Moodle would drop them from the answer and a MikroTik image would look like plain sh.
             'guest' => new external_value(PARAM_ALPHA, 'Guest family the manager knows (routeros)', VALUE_OPTIONAL),
             'os' => new external_single_structure([
                 'family' => new external_value(PARAM_ALPHA, 'linux, windows, routeros, ios, vpcs or other'),
                 'name' => new external_value(PARAM_TEXT, 'Name of the system', VALUE_OPTIONAL),
             ], 'System of the image for the prompts', VALUE_OPTIONAL),
+            'net_config' => new external_value(PARAM_ALPHA, 'How the guest configures its network (manager 0.45.0)',
+                VALUE_OPTIONAL),
             'extra_disks' => new external_single_structure([
                 'max' => new external_value(PARAM_INT, 'Disks per node'),
                 'size_gb' => new external_single_structure([

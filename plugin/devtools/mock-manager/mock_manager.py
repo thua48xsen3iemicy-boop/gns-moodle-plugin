@@ -233,6 +233,11 @@ next(i for i in IMAGES if i["id"] == "debian12").update(
                  "Debian 12 «Bookworm» вышел 10 июня 2023 года.",
            "en": "Debian is one of the oldest Linux distributions: Ian Murdock announced it on 16 August 1993.\n"
                  "Debian 12 \"Bookworm\" came out on 10 June 2023."})
+# The network mechanism of the guest (CONTRACTS 2.6, manager 0.45.0): net_config as it is, with the family it tells
+for _id, _mechanism in (("debian12", "ifupdown"), ("debian12-server", "ifupdown"), ("debian12-desktop", "networkmanager")):
+    _image = next(i for i in IMAGES if i["id"] == _id)
+    _image["net_config"] = _mechanism
+    _image.setdefault("os", {"family": "linux"})
 LIMITS = {"max_nodes": 30, "max_memory_mb": 32768, "max_cpus": 16, "max_disk_gb": None, "images": "*"}
 LAB_FORMAT = "gns3lab.lab/1"
 LAB_FORMAT_2 = "gns3lab.lab/2"  # segments (not checked by the mock) and the teacher's setup steps (CONTRACTS §2.6)

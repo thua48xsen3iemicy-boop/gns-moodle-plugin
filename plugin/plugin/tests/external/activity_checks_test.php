@@ -274,13 +274,15 @@ final class activity_checks_test extends \advanced_testcase {
         $this->assertSame(['adapter' => 1, 'port' => 3, 'name' => 'Ethernet1/3'], $ctx['nodes'][0]['ports'][7]);
         $this->assertSame(['node' => 'R1', 'adapter' => 0, 'port' => 1], $ctx['links'][0]['a']);
         $this->assertSame(['family' => '', 'name' => ''], $ctx['nodes'][0]['os']);
+        $this->assertSame('', $ctx['nodes'][0]['netconfig']);
         $this->assertNull($ctx['nodes'][0]['uplink']);
         $this->assertFalse($ctx['nodes'][0]['randomifnames']);
     }
 
     public function test_the_prompt_knows_the_system_of_an_image(): void {
         $this->setAdminUser();
-        $host = fake_manager::host_image() + ['os' => ['family' => 'linux', 'name' => 'Debian 12 (bookworm)']];
+        $host = fake_manager::host_image() + ['os' => ['family' => 'linux', 'name' => 'Debian 12 (bookworm)'],
+            'net_config' => 'ifupdown'];
         $this->manager->on('GET', '/api/v1/images', 200, ['images' => [fake_manager::image(), $host]]);
         $this->manager->with_info(['images', 'lab_definitions']);
         $raw = fake_manager::lab();
@@ -289,6 +291,8 @@ final class activity_checks_test extends \advanced_testcase {
             \mod_gns3lab\local\checks_lab::context(\mod_gns3lab\local\lab_definition::from_json(json_encode($raw), 'Os'))));
         $pc = $ctx['nodes'][2];
         $this->assertSame(['family' => 'linux', 'name' => 'Debian 12 (bookworm)'], $pc['os']);
+        $this->assertSame('ifupdown', $pc['netconfig']); // manager 0.45.0: the prompt names the network mechanism
+        $this->assertSame('', $ctx['nodes'][0]['netconfig']);
         $this->assertTrue($pc['randomifnames']);
         $this->assertSame([['adapter' => 0, 'port' => 0, 'name' => 'Ethernet0']], $pc['ports']);
     }

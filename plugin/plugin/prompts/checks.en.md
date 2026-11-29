@@ -52,13 +52,18 @@ At most 20 scripts.
 - One mistake should give one failure: if check B makes no sense without A, give B "needs": ["a"].
 - Addresses, VLANs, gateways and routes are checked by the system from the devices' data; scripts are for what it does not
   see: services, files, program configuration, key access, server answers.
+- Read the saved network configuration of Linux by the device's mechanism ("network" in "os", below) and only by it:
+  "ifupdown" — /etc/network/interfaces and interfaces.d/; "networkmanager" — nmcli (nmcli -g ipv4.addresses,ipv4.dns
+  connection show <profile>); "netplan" — /etc/netplan/*.yaml; "networkd" — /etc/systemd/network/*.network. The live
+  state is the same everywhere: ip -br addr, ip route, resolvectl status or /etc/resolv.conf.
 
 ## The lab
 
 The devices of the lab, each with:
 
-- "image" — the image; "os" — the system: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other") and "name" —
-  which one exactly; null — the system is unknown (most likely Linux);
+- "image" — the image; "os" — the system: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other"), "name" —
+  which one exactly, and on Linux "network" — what configures its network: "ifupdown", "networkmanager", "netplan" or
+  "networkd" (the techniques above); null — the system is unknown (most likely Linux);
 - "scripts" — whether a script may run on it, "shell" — the shell of its scripts;
 - "internet": true — the lab's way to the Internet (the provider); its external port is not in "interfaces";
 - "interfaces" — the ports that are cabled or belong to a segment:
