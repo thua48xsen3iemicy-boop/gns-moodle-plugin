@@ -135,6 +135,23 @@ def test_history_keeps_the_output_once_and_trims_at_a_line(monkeypatch):
     assert "n1" not in history.nodes
 
 
+def test_the_replay_asks_the_terminal_nothing():
+    from api.console import ConsoleHistory
+
+    history, first = ConsoleHistory(), object()
+    history.opened("p1", "n1", first)
+    # systemd 257 measuring a serial console (cursor far away, "where is it?", back), then a plain "where is the cursor?"
+    measure = b"\x1b7\x1b[32766;32766H\x1b[6n\x1b8"
+    history.record("n1", first, b"Debian GNU/Linux 13 debian13 ttyS0\r\n\r\n" + measure + b"\x1b[6n"
+                   b"\x1b[c\x1b[>c\x1b[?6n\x1b[5n\x1b[18t\x1b[?2004$p\x1bP$qm\x1b\\\x1b]11;?\x07\x1b]10;?\x1b\\"
+                   b"debian13 login: \x1b[1;32mok\x1b[0m\x1b[2J\x1b[H")
+    replay = history.opened("p1", "n1", object())
+    assert replay == (b"Debian GNU/Linux 13 debian13 ttyS0\r\n\r\n\x1b7\x1b[32766;32766H\x1b8"
+                      b"debian13 login: \x1b[1;32mok\x1b[0m\x1b[2J\x1b[H")
+    # What is kept is the output as it came: the next consoles get the same, the recording is untouched
+    assert b"\x1b[6n" in history.nodes["n1"].data
+
+
 def test_history_off(monkeypatch):
     from api.console import ConsoleHistory
 
