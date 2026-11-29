@@ -252,6 +252,7 @@ const EDITOR_IMAGES = [
     image('lab-uplink', 'ISP', 'qemu', 'router', {uplink_port: 0, console_type: 'none', capture: false,
         adapters: {default: 3, min: 3, max: 16}}),
     image('debian12', 'Debian 12', 'qemu', 'host', {preconfig: true, random_ifnames: true,
+        os: {family: 'linux', name: 'Debian 12 (bookworm)'},
         extra_disks: {max: 3, size_gb: {default: 1, min: 1, max: 20}}, extra_consoles: {max: 3}}),
     image('vpcs', 'VPCS', 'vpcs', 'host', {preconfig: true, adapters: null, port_name: 'Ethernet0'}),
     image('linux-switch', 'Linux Switch', 'qemu', 'switch', {adapters: {default: 8, min: 1, max: 16}, console_type: 'none'}),
@@ -353,10 +354,14 @@ const checksformPage = (lang, doc) => {
             texts[key] = text;
         }
     }
+    // The devices as checks_lab::context gives them: the system, the ports and the external port for the prompt.
     const lab11 = {found: true, catalog: false, nodes: [
-        {name: 'PC1', image: 'Debian 12', kind: 'qemu', category: 'host', scripts: true},
-        {name: 'PC2', image: 'Debian 12', kind: 'vpcs', category: 'host', scripts: false}],
-    links: [{a: 'PC1 ens3', b: 'PC2 e0'}], segments: '[]', labchecks: JSON.stringify({format: 'gns3lab.checks/1',
+        {name: 'PC1', image: 'Debian 12', kind: 'qemu', category: 'host', scripts: true,
+            os: {family: 'linux', name: 'Debian 12 (bookworm)'}, guest: '', uplink: null, randomifnames: true,
+            ports: [{adapter: 0, port: 0, name: 'Ethernet0'}, {adapter: 1, port: 0, name: 'Ethernet1'}]},
+        {name: 'PC2', image: 'VPCS', kind: 'vpcs', category: 'host', scripts: false, os: {family: '', name: ''}, guest: '',
+            uplink: null, randomifnames: false, ports: [{adapter: 0, port: 0, name: 'Ethernet0'}]}],
+    links: [{a: {node: 'PC1', adapter: 0, port: 0}, b: {node: 'PC2', adapter: 0, port: 0}}], segments: '[]', labchecks: JSON.stringify({format: 'gns3lab.checks/1',
         network: 'off', scripts: [{id: 'ssh', title: 'SSH', node: 'PC1', run: 'systemctl is-active ssh'}]}),
     // The setup steps of the version, without their code (checks_lab::context): the checks prompt says what is given.
     setup: [{id: 'web', title: 'nginx on PC1', node: 'PC1'}]};

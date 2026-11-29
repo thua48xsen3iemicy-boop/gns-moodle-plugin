@@ -1013,6 +1013,16 @@ export const init = (prefix) => {
         : "ed_anndeletetext"))}</button>`;
   };
 
+  /* the lab as the prompts know it (labprompt.js): devices with their image, system, ports and external port, the links
+     by ends and the segments of the definition; the checks and the setup blocks add what is theirs */
+  const promptNode = n => {
+    const img = imageOf(n) || {}, uplink = uplinkOf(n);
+    return {name: n.name, image: img.title || n.image, kind: img.kind || "", category: img.category || "",
+      os: img.os || null, guest: img.guest || "", uplink: uplink !== null, uplink_port: uplink,
+      random_ifnames: !!n.random_ifnames,
+      ports: portsOf(n).map(p => ({adapter: p.adapter, port: p.port, name: portName(n, p.adapter, p.port)}))};
+  };
+  const promptLinks = () => st.lab.links.map(l => ({a: l.a, b: l.b}));
   /* the checks block (checksform.js): the nodes as the prompt and the script fields know them */
   const checksForm = createChecks({
     esc, str, S,
@@ -1020,22 +1030,16 @@ export const init = (prefix) => {
     set: v => change(() => {
       st.lab.checks = v && Object.keys(v).length > 1 ? v : null;
     }),
-    lab: () => {
-      const end = e => {
-        const n = byName(e.node);
-        return `${e.node} ${n ? portName(n, e.adapter, e.port) : ""}`.trim();
-      };
-      return {
-        nodes: st.lab.nodes.map(n => {
-          const img = imageOf(n) || {};
-          return {name: n.name, image: img.title || n.image, kind: img.kind || "", category: img.category || "",
-            scripts: img.kind === "qemu" && (img.uplink_port === undefined || img.uplink_port === null)};
-        }),
-        links: st.lab.links.map(l => [end(l.a), end(l.b)]),
-        segments: st.lab.segments,
-        setup: st.lab.setup.map(x => ({title: x.title, node: x.node})),
-      };
-    },
+    lab: () => ({
+      nodes: st.lab.nodes.map(n => {
+        const img = imageOf(n) || {};
+        return Object.assign(promptNode(n),
+          {scripts: img.kind === "qemu" && (img.uplink_port === undefined || img.uplink_port === null)});
+      }),
+      links: promptLinks(),
+      segments: st.lab.segments,
+      setup: st.lab.setup.map(x => ({title: x.title, node: x.node})),
+    }),
     editable: withChecks && !activityChecks,
     withScripts, withNeeds,
     prompt: D.checksprompt || "",
@@ -1043,42 +1047,15 @@ export const init = (prefix) => {
     fieldError: text => fieldError(text),
     root,
   });
-  /* the setup block (setupform.js): the devices with what they take, links by ports, segments with their planned
-     addresses, so that the prompt knows the lab as the student gets it */
-  const portEnd = e => {
-    const n = byName(e.node);
-    return `${e.node} ${n ? portName(n, e.adapter, e.port) : ""}`.trim();
-  };
-  const setupSegments = () => st.lab.segments.map(g => {
-    const out = {name: g.name, subnet: g.subnet && g.subnet.fixed ? g.subnet.fixed : null};
-    if (g.vlan && g.vlan.fixed !== undefined) {
-      out.vlan = g.vlan.fixed;
-    }
-    out.configure = g.configure === "student" ? "student" : "manager";
-    const net = Seg.parseSubnet(out.subnet);
-    const plan = net ? Seg.plan(net, g.gateway || null, g.members || []) : null;
-    const withIp = ip => (ip && net ? {ip: `${ip}/${net.prefix}`} : {});
-    if (g.gateway) {
-      out.gateway = Object.assign({port: portEnd(g.gateway)}, withIp(plan && plan.gateway));
-    }
-    out.members = (g.members || []).map((m, j) => Object.assign({port: portEnd(m)}, withIp(plan && plan.members[j])));
-    return out;
-  });
+  /* the setup block (setupform.js): the devices with what they take, so that the prompt knows the lab as the student
+     gets it */
   const setupForm = createSetup({
     esc, str, S,
     get: () => st.lab.setup,
     set: list => change(() => {
       st.lab.setup = list;
     }),
-    lab: () => ({
-      nodes: st.lab.nodes.map(n => {
-        const img = imageOf(n) || {};
-        return {name: n.name, image: img.title || n.image, kind: img.kind || "", category: img.category || "",
-          guest: img.guest || "", uplink: uplinkOf(n) !== null};
-      }),
-      links: st.lab.links.map(l => [portEnd(l.a), portEnd(l.b)]),
-      segments: setupSegments(),
-    }),
+    lab: () => ({nodes: st.lab.nodes.map(promptNode), links: promptLinks(), segments: st.lab.segments}),
     editable: withSetup,
     prompt: D.setupprompt || "",
     validate: async list => (await call("mod_gns3lab_validate_lab", {labid: D.labid,

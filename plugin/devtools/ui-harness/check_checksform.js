@@ -165,6 +165,13 @@ const stub = (page, key) => page.evaluate(k => JSON.parse(JSON.stringify(window.
         const prompt = await until(async() => page.locator('dialog.ed-prompt-dialog [data-prompt-text]').inputValue());
         check('the prompt for a neural network carries the devices of the lab', !!prompt && prompt.includes('"PC1"')
             && prompt.includes('"scripts": true') && !prompt.includes('[[LAB]]'));
+        // The lab of the prompt (labprompt.js): systems, shells, cabled interfaces with peers, random names.
+        const lab = JSON.parse(prompt.slice(prompt.indexOf('\n{', prompt.indexOf('## Лаба')), prompt.indexOf('## Уже есть')));
+        const pc1 = lab.nodes.find(n => n.name === 'PC1') || {}, pc2 = lab.nodes.find(n => n.name === 'PC2') || {};
+        check('the prompt tells the system, the shell and the cabled interfaces of each device',
+            pc1.os?.name === 'Debian 12 (bookworm)' && pc1.shell === 'sh' && pc1.random_ifnames === true
+            && JSON.stringify(pc1.interfaces) === JSON.stringify([{port: 'Ethernet0', adapter: 0, peer: 'PC2 Ethernet0'}])
+            && pc2.os?.family === 'vpcs' && !('shell' in pc2) && /по возрастанию MAC/.test(prompt), JSON.stringify(lab.nodes));
         await page.locator('dialog.ed-prompt-dialog [data-cancel]').click();
 
         // ---- The lab editor when the checks belong to the activities.

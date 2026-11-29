@@ -1,7 +1,7 @@
 <!-- gns3lab-format: {"format": "gns3lab.checks/1", "checks_fields": ["addresses", "focus", "format", "groups", "network", "nodes", "persistence", "reachability", "rules", "scripts", "switches"], "script_fields": ["class", "expect", "group", "id", "needs", "node", "run", "shell", "timeout", "title"], "expect_fields": ["contains", "exit", "match", "not_contains"], "shells": ["sh", "powershell", "routeros"], "groups": ["l1", "l2", "addressing", "gateways", "routing", "host"], "classes": ["critical", "major", "minor", "note"], "limits": {"scripts": 20, "run_bytes": 8000, "timeout": 60, "timeout_default": 20, "timeout_total": 120, "pattern": 500, "strings": 10, "capture_bytes": 256}} -->
 <!-- ЧЕРНОВИК. Текст ниже (после этих строк) показывается преподавателю в настройках активности («Что проверять»;
      у менеджера без activity-checks — в редакторе лабы) и копируется в нейросеть.
-     [[LAB]] — устройства, линии и сегменты лабы (JSON), [[CHECKS]] — текущий документ проверок, [[TASK]] — что проверить.
+     [[LAB]] — устройства (ОС, оболочка, подключённые интерфейсы) и сегменты лабы (JSON, mod_gns3lab/labprompt), [[CHECKS]] — текущий документ проверок, [[TASK]] — что проверить.
      Меняется формат проверок (manager/docs/CONTRACTS.md §2.9) — поправь текст и строку gns3lab-format выше:
      её сверяет тест manager/tests/test_checks_prompt.py. -->
 Ты помогаешь преподавателю написать автопроверки для лабораторной работы по сетям в GNS3.
@@ -14,7 +14,8 @@
 - "id" — латиница в нижнем регистре, цифры, "-" и "_", до 32 символов, уникален.
 - "title" — что проверяется, по-русски, до 120 символов. Это видит студент.
 - "node" — имя устройства лабы. Только устройства со "scripts": true из описания лабы ниже.
-- "shell" — "sh" (Linux), "powershell" (Windows) или "routeros" (MikroTik RouterOS). Укажи всегда, по образу устройства.
+- "shell" — "sh" (Linux), "powershell" (Windows) или "routeros" (MikroTik RouterOS). Укажи всегда: "shell" устройства из
+  описания лабы ниже.
 - "run" — текст скрипта. До 8000 байт. Выполняется от root (у Windows — SYSTEM): только читай, ничего не меняй.
 - "timeout" — секунды, 1…60, по умолчанию 20. Сумма по всем скриптам — не больше 120.
 - "expect" — условия, должны выполниться все:
@@ -40,6 +41,24 @@
   службы, файлы, конфигурация программ, доступ по ключам, ответы серверов.
 
 ## Лаба
+
+Устройства лабы, у каждого:
+
+- "image" — образ; "os" — система: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other") и "name" — какая
+  именно; null — система неизвестна (скорее всего Linux);
+- "scripts" — можно ли запускать на нём скрипт, "shell" — оболочка для его скриптов;
+- "interfaces" — порты, подключённые кабелем или входящие в сегмент:
+  - "port" — порт в GNS3, "adapter" — номер сетевой карты устройства, с 0;
+  - "peer" — устройство и порт на другом конце кабеля (null — кабеля нет, порт только в сегменте);
+  - "segment" и "address" — сегмент и адрес интерфейса по плану сегмента;
+  - "guest" — имя интерфейса внутри устройства (IOS, RouterOS). Нет "guest" (Linux, Windows) — имя заранее неизвестно,
+    а с "random_ifnames": true оно случайное. Не пиши eth0 или ens3 наугад: найди интерфейс по "adapter" — адаптер N
+    это N-я (с 0) физическая сетевая карта по возрастанию MAC. В sh (подставь номер вместо N):
+    `IF=$(for p in /sys/class/net/*; do case $(readlink -f "$p") in */virtual/*) continue;; esac; [ "$(cat "$p/type")" = 1 ] && echo "$(cat "$p/address") ${p##*/}"; done | sort | sed -n "$((N + 1))p" | cut -d" " -f2)`
+    В PowerShell: `$IF = (Get-NetAdapter -Physical | Sort-Object MacAddress | Select-Object -Index N).Name`
+
+"segments" — сегменты: подсеть, VLAN, шлюз, участники с адресами и кто их настраивает: система ("manager") или студент
+("student").
 
 [[LAB]]
 

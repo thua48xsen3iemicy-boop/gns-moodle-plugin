@@ -1,7 +1,7 @@
 <!-- gns3lab-format: {"format": "gns3lab.checks/1", "checks_fields": ["addresses", "focus", "format", "groups", "network", "nodes", "persistence", "reachability", "rules", "scripts", "switches"], "script_fields": ["class", "expect", "group", "id", "needs", "node", "run", "shell", "timeout", "title"], "expect_fields": ["contains", "exit", "match", "not_contains"], "shells": ["sh", "powershell", "routeros"], "groups": ["l1", "l2", "addressing", "gateways", "routing", "host"], "classes": ["critical", "major", "minor", "note"], "limits": {"scripts": 20, "run_bytes": 8000, "timeout": 60, "timeout_default": 20, "timeout_total": 120, "pattern": 500, "strings": 10, "capture_bytes": 256}} -->
 <!-- DRAFT. The text below these lines is shown to a teacher in the activity settings ("What to check";
      with a manager without activity-checks, in the lab editor) and copied into a neural network.
-     [[LAB]] — devices, links and segments of the lab (JSON), [[CHECKS]] — the current checks document, [[TASK]] — what to check.
+     [[LAB]] — devices (OS, shell, cabled interfaces) and segments of the lab (JSON, mod_gns3lab/labprompt), [[CHECKS]] — the current checks document, [[TASK]] — what to check.
      When the checks format changes (manager/docs/CONTRACTS.md §2.9), update the text and the gns3lab-format line above:
      manager/tests/test_checks_prompt.py compares it. -->
 You help a teacher write auto-checks for a GNS3 networking lab.
@@ -14,7 +14,8 @@ Answer with one JSON object, no explanations and no Markdown: {"scripts": [ ... 
 - "id" — lowercase Latin letters, digits, "-" and "_", up to 32 characters, unique.
 - "title" — what is checked, up to 120 characters. The student sees it.
 - "node" — the name of a lab device. Only devices with "scripts": true in the lab below.
-- "shell" — "sh" (Linux), "powershell" (Windows) or "routeros" (MikroTik RouterOS). Always give it, by the device's image.
+- "shell" — "sh" (Linux), "powershell" (Windows) or "routeros" (MikroTik RouterOS). Always give it: the "shell" of the
+  device in the description of the lab below.
 - "run" — the script. Up to 8000 bytes. Runs as root (SYSTEM on Windows): only read, change nothing.
 - "timeout" — seconds, 1…60, 20 by default. All scripts together — at most 120.
 - "expect" — conditions, all must hold:
@@ -40,6 +41,24 @@ At most 20 scripts.
   see: services, files, program configuration, key access, server answers.
 
 ## The lab
+
+The devices of the lab, each with:
+
+- "image" — the image; "os" — the system: "family" ("linux", "windows", "routeros", "ios", "vpcs", "other") and "name" —
+  which one exactly; null — the system is unknown (most likely Linux);
+- "scripts" — whether a script may run on it, "shell" — the shell of its scripts;
+- "interfaces" — the ports that are cabled or belong to a segment:
+  - "port" — the port in GNS3, "adapter" — the number of the device's network card, from 0;
+  - "peer" — the device and port at the other end of the cable (null — no cable, the port is only in a segment);
+  - "segment" and "address" — the segment and the address of the interface by the plan of the segment;
+  - "guest" — the name of the interface inside the device (IOS, RouterOS). No "guest" (Linux, Windows) — the name is not
+    known beforehand, and with "random_ifnames": true it is random. Do not guess eth0 or ens3: find the interface by
+    "adapter" — adapter N is the N-th (from 0) physical network card by ascending MAC. In sh (put the number for N):
+    `IF=$(for p in /sys/class/net/*; do case $(readlink -f "$p") in */virtual/*) continue;; esac; [ "$(cat "$p/type")" = 1 ] && echo "$(cat "$p/address") ${p##*/}"; done | sort | sed -n "$((N + 1))p" | cut -d" " -f2)`
+    In PowerShell: `$IF = (Get-NetAdapter -Physical | Sort-Object MacAddress | Select-Object -Index N).Name`
+
+"segments" — the segments: subnet, VLAN, gateway, members with addresses and who sets them up: the system ("manager") or
+the student ("student").
 
 [[LAB]]
 
