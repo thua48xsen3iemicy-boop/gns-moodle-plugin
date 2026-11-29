@@ -307,12 +307,15 @@ class lab_library {
         $lab = self::get_lab($labid);
         $def['title'] = lab_definition::title($lab->name);
         $client = \core\di::get(manager_client::class);
+        // The draft is saved as the author has it, also when the lab manager refuses it below.
+        $draft = self::write_draft($lab->id, $def);
         if ($client->has_feature('activity-checks')) {
             // The checks belong to the course activities now (docs/autochecks.md §12): a new version goes without them.
+            // Only the published copy loses them: a refused publication must not take them from the draft.
             $def = lab_definition::without_checks($def);
         }
-        $draft = self::write_draft($lab->id, $def);
         $result = $client->validate_lab($def);
+        $draft->definition = lab_definition::to_json($def);
 
         $last = self::last_published($lab->id);
         if ($last && $last->labdef === $result->lab_def && $last->definition === $draft->definition) {
