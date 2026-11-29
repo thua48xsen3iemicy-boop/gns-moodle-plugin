@@ -1,4 +1,10 @@
-# Lab Manager — 0.45.0
+# Lab Manager — 0.46.0
+
+0.46.0: сбой шага преднастроя RouterOS называет причину (CONTRACTS §2.3, §2.6). Обёртка шага — `:onerror gns3labError
+in={ … } do={:error "gns3lab-setup <id> exit 1: $gns3labError"}` вместо `:do { … } on-error={…}`: `on-error` не получал
+текста ошибки, и `setup_error.message` у RouterOS был пустым. Теперь в нём текст RouterOS, например `input does not match any
+value of interface`, обрезанный до 100 символов, как у `sh`. `:onerror` есть с RouterOS 7.13 (как `:serialize` фактов);
+проверено на CHR 7.25.1.
 
 0.45.0: механизм сети гостя в каталоге для плагина (CONTRACTS §2.6). `GET /images` отдаёт `net_config` образа (`ifupdown`,
 `networkmanager`, `netplan`, `networkd`, `routeros`) как есть: плагин пишет его в промпты нейросети, чтобы шаги преднастроя и

@@ -202,12 +202,27 @@ def test_qemu_steps_follow_the_segments_in_order():
 def test_routeros_steps_are_wrapped_for_routeros():
     definition = check(lab_with([step(node="MT1", run="/ip service disable telnet")]), ALL_IMAGES, ALL).definition
     command = nodes_of(definition)["MT1"]["provisioning"][-1]["command"]
-    assert command == (':do {\n/ip service disable telnet\n} on-error={:error "gns3lab-setup s exit 1"}\n')
+    assert command == (':onerror gns3labError in={\n/ip service disable telnet\n} '
+                       'do={:error "gns3lab-setup s exit 1: $gns3labError"}\n')
+
+
+def test_a_routeros_failure_carries_the_error_of_routeros():
+    # The slot copies the last line of the RouterOS output into stderr: the text of `:error` in the wrapper.
+    definition = check(lab_with([step(id="r", node="MT1", run="/ip address add address=192.0.2.1/24 interface=ether99")]),
+                       ALL_IMAGES, ALL).definition
+    text = ("Mandatory provisioning command failed (exit -1) on node MT1: "
+            "gns3lab-setup r exit 1: input does not match any value of interface")
+    assert labsetup.failure(text, definition) == {
+        "step": "r", "node": "MT1", "exit_code": 1, "message": "input does not match any value of interface"}
+    # The wrapper does not cut the text of RouterOS: the manager does, as the sh wrapper does with its line.
+    long = labsetup.failure("on node MT1: gns3lab-setup r exit 1: " + "x" * 150 + "  ", definition)
+    assert long["message"] == "x" * labsetup.MESSAGE_CHARS
 
 
 def test_the_longest_step_fits_the_slot():
     longest = step(id="a" * 32, run="x" * 8000)
     assert len(labsetup.wrap(longest, "sh")) <= labsetup.MAX_COMMAND
+    assert len(labsetup.wrap(longest, "routeros")) <= labsetup.MAX_COMMAND
     assert len(labsetup.wrap(longest, "routeros")) <= labsetup.MAX_COMMAND
     definition = check(lab_with([longest]), ALL_IMAGES, ALL).definition
     slot_models().DeployTicket.model_validate(ticket(definition))

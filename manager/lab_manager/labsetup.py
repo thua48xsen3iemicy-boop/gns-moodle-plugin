@@ -53,9 +53,12 @@ EOFS = "GHIJKLMNOPQRSTUVWXYZ"  # Ends of the here-document of the sh wrapper
 SH_WRAPPER = ('e=$(mktemp)\nsh -c "$(cat<<\\{eof}\n{run}\n{eof}\n)" 2>$e\n'
               'c=$?;cat $e>&2;[ $c = 0 ]||printf \'\\n%s\\n\' "' + MARKER + ' {id} exit $c: '
               '$(grep . $e|tail -1|cut -c-' + str(MESSAGE_CHARS) + ')">&2;rm -f $e;exit $c')
-# RouterOS: an error of the script is caught and raised again as the marker. RouterOS gives no exit code (the slot
-# reports -1) and `on-error` does not get the original message: the marker says `exit 1` and carries no text.
-ROUTEROS_WRAPPER = ':do {{\n{run}\n}} on-error={{:error "' + MARKER + ' {id} exit 1"}}\n'
+# RouterOS: an error of the script is caught and raised again as the marker with its text (`:onerror`, RouterOS 7.13+,
+# the same as `:serialize` of the facts). RouterOS gives no exit code (the slot reports -1): the marker says `exit 1`.
+# The text is not cut here (`:pick` was not tried on the stand): failure() cuts the message to MESSAGE_CHARS.
+# Checked on CHR 7.25.1: `:onerror e in={ { :local x 1; /ip address add … interface=ether99 } } do={:error "… $e"}`
+# ends the script with "… input does not match any value of interface".
+ROUTEROS_WRAPPER = ':onerror gns3labError in={{\n{run}\n}} do={{:error "' + MARKER + ' {id} exit 1: $gns3labError"}}\n'
 
 
 def is_int(value):
@@ -267,7 +270,7 @@ def failure(text: str, definition: dict | None):
     if step is None:
         return None
     return {"step": step["id"], "node": step["node"], "exit_code": int(found[2]),
-            "message": (found[3] or "").strip()}
+            "message": (found[3] or "").strip()[:MESSAGE_CHARS].strip()}
 
 
 def prompt_fingerprint() -> dict:
