@@ -23,6 +23,9 @@ from api.models import DeployTicket
 from api.qga import Priority, QgaBroker, QgaCommandError, QgaError
 
 PROVISION_MESSAGE_LIMIT = 200
+# The agent of RouterOS answers before RouterOS has brought up its ethernet ports: a node is ready when it has
+# one port per adapter of its NodeSpec. `find` lists disabled ports too, so a student's change does not count.
+ROUTEROS_PORTS_COMMAND = ":put [:len [/interface ethernet find]]"
 # Operations on nodes of a READY laboratory: their progress and result are their own, not the laboratory's.
 NODE_ACTIONS = ("shutdown", "iso")
 
@@ -841,6 +844,22 @@ class Lifecycle:
             self.guest_families[node_id] = family
         return family
 
+    async def routeros_ports_ready(self, node, spec):
+        """Raise until the RouterOS guest of `node` has an ethernet port for every adapter of its NodeSpec.
+
+        The first provisioning command (a setup step of the manager) runs as soon as the node is ready: without
+        this, `/ip address add interface=ether2` could find no ether2 yet.
+        """
+        adapters = spec.get("adapters", 1)
+        result = await self.qga.exec(
+            node["node_id"], ROUTEROS_PORTS_COMMAND, timeout=10, priority=Priority.LIFECYCLE, shell="routeros"
+        )
+        count = (result.get("stdout") or "").strip()
+        if result.get("exit_code") != 0 or not count.isdigit():
+            raise RuntimeError("RouterOS ethernet ports could not be counted")
+        if int(count) < adapters:
+            raise RuntimeError(f"RouterOS has {count} of {adapters} ethernet ports")
+
     async def provision(self, lab, node, spec, initial):
         deadline = time.monotonic() + float(os.getenv("SLOT_READY_TIMEOUT", "600"))
         # A VNC node has no serial console: neither serial-getty nor a Telnet port exist, and
@@ -878,6 +897,8 @@ class Lifecycle:
                     )
                     if result["exit_code"] != 0:
                         raise RuntimeError("serial-getty readiness failed")
+                if routeros:
+                    await self.routeros_ports_ready(node, spec)
                 port = node.get("console")
                 if (
                     node.get("console_type") != ("vnc" if vnc else "telnet")

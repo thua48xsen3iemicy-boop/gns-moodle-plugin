@@ -1354,7 +1354,10 @@ gns3server (`iou_import`); продолжение проекта его не п�
 QGA `guest-get-osinfo` → `id: "routeros"` (CHR 7.25.1: `name: "RouterOS"`, `variant-id: "chr"`), один раз на ноду; агент без этой
 команды — Linux, как раньше. У такой ноды:
 - готовность telnet-ноды — `guest-ping` и TCP-порт консоли, **без** `serial-getty` (в RouterOS нет systemd, вход на серийной консоли
-  RouterOS даёт сам); `vnc`-нода — как у всех;
+  RouterOS даёт сам); `vnc`-нода — как у всех. 🆕 (слот 0.31.3) И у той и у другой ещё Ethernet-порт на каждый адаптер билета
+  (`:len [/interface ethernet find]` ≥ `NodeSpec.adapters`): агент CHR отвечает раньше, чем RouterOS заводит порты, а
+  `provisioning[]` (сеть сегментов и шаги `setup`) идёт сразу после готовности. Не дождался за `SLOT_READY_TIMEOUT` — лаба
+  `FAILED` (`RouterOS has N of M ethernet ports`);
 - `provisioning[].command` и `POST /v1/labs/{project_id}/nodes/{node_id}/qga/exec` — **скрипт RouterOS**, а не команда `/bin/sh`:
   агент CHR не запускает программ, `guest-exec` исполняет `input-data` как скрипт (с `path` отвечает `Invalid path`). Ответ — тот же
   `{exit_code, stdout, stderr}`: успех `0`, ошибка скрипта `-1`. RouterOS пишет текст ошибки в вывод, а `err-data` оставляет пустым;

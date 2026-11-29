@@ -264,10 +264,10 @@ class Qga:
         pass
 
 
-def run_provision(tmp_path, monkeypatch, spec, node=None, *, initial=True, listen=True, qga=None):
+def run_provision(tmp_path, monkeypatch, spec, node=None, *, initial=True, listen=True, qga=None, ready_timeout="0"):
     """Run Lifecycle.provision against a local TCP listener; returns the QGA calls."""
     monkeypatch.setenv("SLOT_STATE_DIR", str(tmp_path))
-    monkeypatch.setenv("SLOT_READY_TIMEOUT", "0")
+    monkeypatch.setenv("SLOT_READY_TIMEOUT", ready_timeout)
     qga = Qga() if qga is None else qga
 
     async def scenario():
@@ -337,19 +337,63 @@ def test_telnet_node_still_waits_for_serial_getty(tmp_path, monkeypatch, extra):
 
 
 ROUTEROS = {"id": "routeros", "name": "RouterOS", "variant-id": "chr", "version": "7.25.1"}
+PORTS = ":put [:len [/interface ethernet find]]"
+
+
+class RouterOs(Qga):
+    """A RouterOS agent whose guest has `ports[0]` ethernet ports, then `ports[1]`... at each count."""
+
+    def __init__(self, *ports):
+        super().__init__(osinfo=ROUTEROS)
+        self.ports = list(ports) or [1]
+
+    async def exec(self, node_id, command, **options):
+        result = await super().exec(node_id, command, **options)
+        if command == PORTS:
+            count = self.ports.pop(0) if len(self.ports) > 1 else self.ports[0]
+            return {"exit_code": 0, "stdout": f"{count}\n", "stderr": ""}
+        return result
 
 
 def test_routeros_telnet_node_is_ready_without_serial_getty_and_runs_routeros_scripts(tmp_path, monkeypatch):
     # RouterOS logs in on its serial port by itself; its provisioning commands are RouterOS scripts.
     spec = {"kind": "qemu", "provisioning": [{"command": "/ip address print", "timeout_seconds": 5}]}
-    qga = Qga(osinfo=ROUTEROS)
+    qga = RouterOs()
     calls = run_provision(tmp_path, monkeypatch, spec, initial=True, qga=qga)
-    assert calls == [("call", "guest-ping"), ("call", "guest-get-osinfo"), ("exec", "/ip address print")]
-    assert qga.shells == ["routeros"]
-    qga = Qga(osinfo=ROUTEROS)
+    assert calls == [("call", "guest-ping"), ("call", "guest-get-osinfo"), ("exec", PORTS),
+                     ("exec", "/ip address print")]
+    assert qga.shells == ["routeros", "routeros"]
+    qga = RouterOs()
     assert run_provision(tmp_path, monkeypatch, spec, initial=False, qga=qga) == [
-        ("call", "guest-ping"), ("call", "guest-get-osinfo"),
+        ("call", "guest-ping"), ("call", "guest-get-osinfo"), ("exec", PORTS),
     ]
+
+
+def test_a_routeros_node_is_ready_once_it_has_a_port_per_adapter(tmp_path, monkeypatch):
+    # The agent answers before RouterOS has its ports: a setup step run then finds no ether2 and fails the lab.
+    spec = {"kind": "qemu", "adapters": 2, "provisioning": [{"command": "/ip address print", "timeout_seconds": 5}]}
+    qga = RouterOs(1, 2)
+    calls = run_provision(tmp_path, monkeypatch, spec, qga=qga, ready_timeout="30")
+    assert [c for c in calls if c[0] == "exec"] == [("exec", PORTS), ("exec", PORTS), ("exec", "/ip address print")]
+    assert qga.shells == ["routeros"] * 3
+
+
+@pytest.mark.parametrize("answer, message", [
+    ({"exit_code": 0, "stdout": "1\n"}, "RouterOS has 1 of 3 ethernet ports"),
+    ({"exit_code": -1, "stdout": "bad command name\n"}, "RouterOS ethernet ports could not be counted"),
+    ({"exit_code": 0, "stdout": ""}, "RouterOS ethernet ports could not be counted"),
+])
+def test_a_routeros_node_without_its_ports_never_runs_its_provisioning(tmp_path, monkeypatch, answer, message):
+    class Agent(Qga):
+        async def exec(self, node_id, command, **options):
+            await super().exec(node_id, command, **options)
+            return answer
+
+    spec = {"kind": "qemu", "adapters": 3, "provisioning": [{"command": "/ip address print", "timeout_seconds": 5}]}
+    qga = Agent(osinfo=ROUTEROS)
+    with pytest.raises(RuntimeError, match=message):
+        run_provision(tmp_path, monkeypatch, spec, qga=qga)
+    assert ("exec", "/ip address print") not in qga.calls
 
 
 def test_an_agent_without_osinfo_is_an_old_linux_one(tmp_path, monkeypatch):
@@ -813,15 +857,17 @@ def test_manager_commands_on_a_routeros_node_are_routeros_scripts(mock_server, m
 
 
 def test_a_failed_provisioning_command_names_what_the_guest_said(tmp_path, monkeypatch):
-    class Failing(Qga):
+    class Failing(RouterOs):
         async def exec(self, node_id, command, **options):
-            await super().exec(node_id, command, **options)
+            result = await super().exec(node_id, command, **options)
+            if command == PORTS:
+                return result
             return {"exit_code": -1, "stdout": "adapter 2 not found in the guest\n",
                     "stderr": "\nadapter 2 not found in the guest\n"}
 
     spec = {"kind": "qemu", "provisioning": [{"command": ":error x", "timeout_seconds": 5}]}
     with pytest.raises(RuntimeError) as error:
-        run_provision(tmp_path, monkeypatch, spec, qga=Failing(osinfo=ROUTEROS))
+        run_provision(tmp_path, monkeypatch, spec, qga=Failing())
     assert str(error.value) == "Mandatory provisioning command failed (exit -1): adapter 2 not found in the guest"
     from api.lifecycle import provision_failure
 
