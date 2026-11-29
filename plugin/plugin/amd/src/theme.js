@@ -14,9 +14,10 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * The light / dark switch of the full-screen pages (the lab, the course page, the lab editor).
+ * The light / dark switch of the lab page (lab.php and the author's run, authoring.php): the scheme of a running lab.
  *
- * The page follows the system theme until the user picks one: then the root gets data-theme="light" or "dark" and
+ * Only that page has it; the course page and the lab editor look like Moodle (styles.css). The page follows the system
+ * theme until the user picks one: then the root gets data-theme="light" or "dark" and
  * styles.css switches its colour-scheme, which every light-dark() colour of the page follows. The choice is a per-browser
  * convenience shared by all pages of the plugin; without storage the page just follows the system. Terminals stay dark.
  *

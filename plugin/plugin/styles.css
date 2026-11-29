@@ -35,13 +35,11 @@
     position: relative;
     overflow: hidden;
     line-height: 1.4;
-    color-scheme: light dark;
-}
-.gns3lab-app[data-theme="light"] {
+    /* Only the lab page has the light / dark switch (theme.js): the lab editor looks like Moodle, light unless the Moodle
+       theme itself is dark, whatever the system. */
     color-scheme: light;
 }
-.gns3lab-app[data-theme="dark"],
-[data-bs-theme="dark"] .gns3lab-app:not([data-theme]) {
+[data-bs-theme="dark"] .gns3lab-app {
     color-scheme: dark;
 }
 body.gns3lab-fullscreen {
@@ -653,14 +651,8 @@ body.gns3lab-fullscreen {
     background-color: var(--bg);
 }
 /* the arrow of a select is a picture: a light one on the dark page */
-.gns3lab-app[data-theme="dark"] .form-select,
-[data-bs-theme="dark"] .gns3lab-app:not([data-theme]) .form-select {
+[data-bs-theme="dark"] .gns3lab-app .form-select {
     --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23dee2e6' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
-}
-@media (prefers-color-scheme: dark) {
-    .gns3lab-app:not([data-theme]) .form-select {
-        --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23dee2e6' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
-    }
 }
 @media (max-width: 760px) {
     .gns3lab-editor .stage {
@@ -3748,13 +3740,10 @@ body.gns3lab-fullscreen {
     font-family: var(--body);
     line-height: 1.4;
     overflow: hidden;
-    color-scheme: light dark;
-}
-.gns3lab-course[data-theme="light"] {
+    /* Like the lab editor: the course page follows the Moodle theme, not the system and not the switch of the lab page. */
     color-scheme: light;
 }
-.gns3lab-course[data-theme="dark"],
-[data-bs-theme="dark"] .gns3lab-course:not([data-theme]) {
+[data-bs-theme="dark"] .gns3lab-course {
     color-scheme: dark;
 }
 .gns3lab-course.is-fullscreen {
