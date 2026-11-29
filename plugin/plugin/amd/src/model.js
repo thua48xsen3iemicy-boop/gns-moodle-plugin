@@ -104,6 +104,45 @@ export const guestOf = n => {
 };
 
 /**
+ * A text of the image catalog in the language of the page (manager CONTRACTS §2.6): one string for every language, or
+ * {Moodle language code: string}. The language of the page first ("pt-br" is "pt_br"), then its base language, then
+ * English, then whichever there is.
+ *
+ * @param {*} value string or object from the catalog
+ * @param {string} [lang] language of the page, the lang of the document by default
+ * @returns {string} the text, '' when there is none
+ */
+export const localText = (value, lang) => {
+    if (typeof value === 'string') {
+        return value.trim();
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return '';
+    }
+    const page = String(lang ?? (typeof document === 'undefined' ? '' : document.documentElement.lang) ?? '')
+        .toLowerCase().replace(/-/g, '_');
+    const texts = Object.entries(value).filter(([, text]) => typeof text === 'string' && text.trim());
+    for (const code of [page, page.split('_')[0], 'en']) {
+        const hit = code && texts.find(([key]) => key === code);
+        if (hit) {
+            return hit[1].trim();
+        }
+    }
+    return texts.length ? texts[0][1].trim() : '';
+};
+
+/**
+ * Default accounts of the image of a node for its card (`credentials` of the image catalog, manager CONTRACTS §2.6).
+ *
+ * @param {object} n node of the reference topology
+ * @returns {Array<{username: string, password: string, note: string}>} at most four, [] when the image names none
+ */
+export const credentialsOf = n => (Array.isArray(n.credentials) ? n.credentials : [])
+    .filter(c => c && typeof c.username === 'string' && c.username && typeof c.password === 'string')
+    .slice(0, 4)
+    .map(c => ({username: c.username, password: c.password, note: localText(c.note)}));
+
+/**
  * Name of a port for a link label.
  *
  * In the live topology of a session the properties are empty, but GNS3 returns ports with the device port names.
@@ -237,6 +276,9 @@ export const buildModel = doc => {
         // The icon only draws the node: what the device is (snippets, hosts, switches) stays its category.
         node.icon = ICONS.includes(n.icon) ? n.icon : node.cat;
         node.guest = guestOf(n);
+        // The card of the image: its default accounts and a word about its system (lab_definition::to_topology).
+        node.credentials = credentialsOf(n);
+        node.about = localText(n.about);
         // The node with the external port of the lab (lab_definition::to_topology, the ticket of a library lab).
         node.uplink = n.uplink === true || Number.isInteger(n.uplink_port);
         nodes.set(n.node_id, node);

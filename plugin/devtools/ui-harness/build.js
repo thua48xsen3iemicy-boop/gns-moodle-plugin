@@ -203,6 +203,24 @@ for (const lang of ['en', 'ru']) {
     fs.writeFileSync(path.join(dist, `index.${lang}.ssh.html`), shell(lang, '', body));
 }
 
+// The card of the image (manager CONTRACTS §2.6, lab_definition::to_topology): index.<lang>.card.html gives R1 the default
+// account of MikroTik with a note and a word about RouterOS in two languages, SRV1 an account and one text for every
+// language; the other nodes have no card. check_imagecard.js drives it.
+const CARDS = {
+    R1: {credentials: [{username: 'admin', password: '', note: {ru: 'при первом входе попросит задать новый пароль',
+        en: 'asks for a new password at the first login'}}],
+    about: {ru: 'RouterOS — операционная система маршрутизаторов MikroTik (Рига, с 1996 года).\nCHR — её версия для виртуальных машин.',
+        en: 'RouterOS is the router operating system of MikroTik (Riga, since 1996).\nCHR is its version for virtual machines.'}},
+    SRV1: {credentials: [{username: 'root', password: 'gns3'}, {username: 'student', password: '<student>'}],
+        about: 'Debian is one of the oldest Linux distributions, announced on 16 August 1993.'},
+};
+for (const lang of ['en', 'ru']) {
+    const doc = data.topology;
+    const topology = {...doc, topology: {...doc.topology, nodes: doc.topology.nodes.map(n => ({...n, ...(CARDS[n.name] || {})}))}};
+    const body = page(lang, {datajson: JSON.stringify({...data, topology})});
+    fs.writeFileSync(path.join(dist, `index.${lang}.card.html`), shell(lang, '', body));
+}
+
 // Texts and boxes a teacher put on a library lab (lab_definition::drawings, the same SVG): index.<lang>.notes.html; open it
 // with ?livenodrawings so that the live project has none of its own, as a lab from Moodle (check_annotations.js).
 const NOTE_DRAWINGS = [
