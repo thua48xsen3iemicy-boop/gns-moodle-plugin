@@ -17,13 +17,14 @@
 {{!
     @template mod_gns3lab/overview
 
-    The activity page: a button that opens the lab full screen.
+    The activity page: a button that opens the lab full screen, the small scheme, then the assignment.
 
     Context variables required for this template:
     * openurl - URL of the full screen lab page
     * isdemo - the activity has no reference lab yet, the lab page shows a demo lab
     * courselabsurl - URL of the labs page of the course for teachers who can observe, empty for others
     * previewjson - JSON {topology, source} of the reference lab for the small scheme, empty to show none
+    * introhtml - formatted activity description (the assignment), shown under the lab; empty to show none
 
     Example context (json):
     {
@@ -31,7 +32,8 @@
         "isdemo": true,
         "courselabsurl": "https://example.org/mod/gns3lab/course.php?id=2",
         "wipeurl": "https://example.org/mod/gns3lab/view.php?id=1&action=wipe",
-        "previewjson": ""
+        "previewjson": "",
+        "introhtml": "<p>Configure OSPF between R1 and R2.</p>"
     }
 }}
 <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
@@ -60,3 +62,9 @@ require(['mod_gns3lab/preview'], function(preview) {
 });
 {{/js}}
 {{/previewjson}}
+{{#introhtml}}
+<div class="gns3lab-intro activity-description mt-4">
+    <h3 class="h4">{{#str}}ui_assignments, mod_gns3lab{{/str}}</h3>
+    <div class="no-overflow">{{{introhtml}}}</div>
+</div>
+{{/introhtml}}

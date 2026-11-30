@@ -84,6 +84,8 @@ if ($action === 'wipe') {
 }
 
 $overview = new \mod_gns3lab\output\overview($cm, $instance);
+// The lab comes first: the overview shows the description under the lab, not the activity header above it.
+$PAGE->activityheader->set_description('');
 
 echo $OUTPUT->header();
 echo \mod_gns3lab\local\maintenance::notification();

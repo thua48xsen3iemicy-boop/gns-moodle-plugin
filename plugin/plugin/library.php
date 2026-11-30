@@ -32,14 +32,29 @@ $tag = optional_param('tag', '', PARAM_TAG);
 require_login(null, false);
 $context = lab_library::setup_page(new \core\url('/mod/gns3lab/library.php', $tag === '' ? null : ['tag' => $tag]));
 
-$labs = [];
-foreach (lab_library::list_labs($tag) as $lab) {
-    $labs[] = [
+$alllabs = lab_library::list_labs($tag);
+// The teacher sees their own labs first; labs of other authors wait folded under a summary.
+$mineids = lab_library::user_lab_ids((int) $USER->id);
+$authorids = array_unique(array_filter(array_map(fn($lab) => (int) $lab->usercreated, $alllabs)));
+$authors = $authorids ? $DB->get_records_list(
+    'user',
+    'id',
+    $authorids,
+    '',
+    'id, ' . implode(', ', \core_user\fields::get_name_fields())
+) : [];
+
+$mylabs = [];
+$otherlabs = [];
+foreach ($alllabs as $lab) {
+    $mine = isset($mineids[(int) $lab->id]);
+    $row = [
         'name' => format_string($lab->name, true, ['context' => $context]),
         'tags' => array_map(fn($t) => [
             'name' => $t,
             'url' => (new \core\url('/mod/gns3lab/library.php', ['tag' => $t]))->out(false),
         ], $lab->tags),
+        'author' => !$mine && isset($authors[$lab->usercreated]) ? fullname($authors[$lab->usercreated]) : '',
         'published' => $lab->published ? (int) $lab->published->version : 0,
         'hasdraft' => $lab->draft !== null && $lab->published !== null,
         'usage' => $lab->usage,
@@ -49,6 +64,11 @@ foreach (lab_library::list_labs($tag) as $lab) {
         'deleteurl' => $lab->usage ? null
             : (new \core\url('/mod/gns3lab/labedit.php', ['id' => $lab->id, 'delete' => 1]))->out(false),
     ];
+    if ($mine) {
+        $mylabs[] = $row;
+    } else {
+        $otherlabs[] = $row;
+    }
 }
 
 $managerwarning = null;
@@ -61,8 +81,14 @@ if (!manager_client::is_configured()) {
 echo $OUTPUT->header();
 echo \mod_gns3lab\local\maintenance::notification();
 echo $OUTPUT->render_from_template('mod_gns3lab/library', [
-    'labs' => $labs,
-    'haslabs' => (bool) $labs,
+    'haslabs' => (bool) $alllabs,
+    'mine' => ['labs' => $mylabs, 'showauthor' => false],
+    'hasmine' => (bool) $mylabs,
+    'others' => ['labs' => $otherlabs, 'showauthor' => true],
+    'hasothers' => (bool) $otherlabs,
+    'otherscount' => count($otherlabs),
+    // A tag filter is a search over the whole library: its matches by other authors are not folded away.
+    'othersopen' => $tag !== '',
     'tag' => $tag,
     'clearurl' => (new \core\url('/mod/gns3lab/library.php'))->out(false),
     'newurl' => (new \core\url('/mod/gns3lab/labedit.php'))->out(false),

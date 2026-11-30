@@ -431,6 +431,26 @@ class lab_library {
     }
 
     /**
+     * Labs of a user: the ones they created or edited a version of.
+     *
+     * @param int $userid user id
+     * @return array<int, int> lab id => position, for isset() lookups
+     */
+    public static function user_lab_ids(int $userid): array {
+        global $DB;
+
+        if ($userid <= 0) {
+            return [];
+        }
+        return array_flip(array_map('intval', $DB->get_fieldset_sql(
+            "SELECT id FROM {gns3lab_labs} WHERE usercreated = :creator
+              UNION
+             SELECT labid FROM {gns3lab_lab_versions} WHERE usermodified = :editor",
+            ['creator' => $userid, 'editor' => $userid]
+        )));
+    }
+
+    /**
      * Labs for the activity form, in groups: the user's own labs, labs already used in the course, labs of other authors.
      *
      * A lab is offered once, at its latest published version; the version the activity already runs stays in the
@@ -465,12 +485,7 @@ class lab_library {
             return [];
         }
 
-        $mine = array_flip(array_map('intval', $DB->get_fieldset_sql(
-            "SELECT id FROM {gns3lab_labs} WHERE usercreated = :creator
-              UNION
-             SELECT labid FROM {gns3lab_lab_versions} WHERE usermodified = :editor",
-            ['creator' => $userid, 'editor' => $userid]
-        )));
+        $mine = self::user_lab_ids($userid);
         $incourse = array_flip(array_map('intval', $DB->get_fieldset_sql(
             "SELECT DISTINCT v.labid
                FROM {gns3lab} g

@@ -27,7 +27,7 @@ use mod_gns3lab\local\purges;
 use mod_gns3lab\local\reveal;
 
 /**
- * The activity page: a button that opens the lab full screen.
+ * The activity page: a button that opens the lab full screen, the small scheme, then the assignment.
  *
  * The scheme and the consoles live on the full screen page; this page shows only a small read-only scheme of the
  * reference lab, so that a lab is recognised before it is opened.
@@ -69,6 +69,9 @@ class overview implements renderable, templatable {
             'openurl' => (new url('/mod/gns3lab/lab.php', ['id' => $this->cm->id]))->out(false),
             'isdemo' => $isdemo,
             'previewjson' => $this->preview_json(),
+            // The assignment goes under the lab and its button, so a long text does not push them down the page.
+            'introhtml' => trim((string) ($this->instance->intro ?? '')) !== ''
+                ? format_module_intro('gns3lab', $this->instance, $this->cm->id) : '',
             // Teachers who watch the labs get the page of the whole course next to the button (docs/teacher-dashboard.md §2).
             'courselabsurl' => has_capability('mod/gns3lab:observe', $this->cm->context)
                 ? (new url('/mod/gns3lab/course.php', ['id' => $this->cm->course]))->out(false) : '',
