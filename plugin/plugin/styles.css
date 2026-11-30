@@ -3672,6 +3672,30 @@ body.gns3lab-fullscreen {
     height: 32px;
 }
 
+/* badges of the ticked student restrictions of a device: the console closed, no pasting */
+.gns3lab-editor .ed-flag {
+    --flag: var(--warn);
+    cursor: pointer;
+}
+.gns3lab-editor .ed-flag.noconsole {
+    --flag: var(--bad);
+}
+.gns3lab-editor .ed-flag circle {
+    fill: var(--flag);
+    stroke: var(--panel);
+    stroke-width: 2;
+}
+.gns3lab-editor .ed-flag path {
+    fill: none;
+    stroke: var(--panel);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.gns3lab-editor .ed-flag .solid {
+    fill: var(--panel);
+}
+
 /* lab constructor: segments of the lab, members on the canvas, the preview of addresses */
 .gns3lab-editor .node.member .halo {
     stroke: var(--accent);

@@ -66,6 +66,8 @@ const act = (page, name) => page.locator(`[data-act="${name}"]`).first();
 const texts = (page, selector) => page.locator(selector).allInnerTexts().then(list => list.map(t => t.replace(/\s+/g, ' ').trim()));
 // SVG elements have no innerText.
 const svgTexts = (page, selector) => page.locator(selector).allTextContents().then(list => list.map(t => t.trim()));
+// The badges of the student restrictions on a device of the canvas, in their order.
+const flags = (page, i) => page.locator(`.ed-flag[data-node="${i}"]`).evaluateAll(list => list.map(b => b.dataset.flag));
 const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stub.editor.saved)));
 
 (async() => {
@@ -185,11 +187,17 @@ const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stu
         const nopaste = page.locator('[data-field="nopaste"]');
         check('a node with a console offers it, off by default', (await nopaste.count()) === 1 && !(await nopaste.isChecked()));
         await nopaste.check();
+        check('the ticked node shows the no-paste badge on the canvas, with its tooltip',
+            (await flags(page, PC1)).join() === 'nopaste'
+            && (await page.locator(`.ed-flag[data-node="${PC1}"] title`).textContent()) === 'No pasting into the console'
+            && (await page.locator(`.node[data-node="${PC1}"]`).getAttribute('aria-label')) === 'PC1, No pasting into the console'
+            && (await page.locator('.ed-flag').count()) === 1);
         await act(page, 'save').click();
         await until(async() => (await saved(page))?.nodes.find(n => n.name === 'PC1')?.nopaste === true);
         check('the ticked node is saved with nopaste', (await saved(page)).nodes.find(n => n.name === 'PC1').nopaste === true
             && !(await saved(page)).nodes.some(n => n.name !== 'PC1' && 'nopaste' in n));
         await page.locator('[data-field="nopaste"]').uncheck();
+        check('unticking removes the badge', (await page.locator('.ed-flag').count()) === 0);
         await act(page, 'save').click();
         await until(async() => !('nopaste' in ((await saved(page))?.nodes.find(n => n.name === 'PC1') || {nopaste: 1})));
         check('unticking drops nopaste', !('nopaste' in (await saved(page)).nodes.find(n => n.name === 'PC1')));
@@ -200,11 +208,16 @@ const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stu
         const noconsole = page.locator('[data-field="noconsole"]');
         check('a node with a console offers it, off by default', (await noconsole.count()) === 1 && !(await noconsole.isChecked()));
         await noconsole.check();
+        check('the closed-console badge goes on the node', (await flags(page, PC1)).join() === 'noconsole');
+        await page.locator('[data-field="nopaste"]').check();
+        check('both ticks: two badges, the closed console first', (await flags(page, PC1)).join() === 'noconsole,nopaste');
+        await page.locator('[data-field="nopaste"]').uncheck();
         await act(page, 'save').click();
         await until(async() => (await saved(page))?.nodes.find(n => n.name === 'PC1')?.noconsole === true);
         check('the ticked node is saved with noconsole', (await saved(page)).nodes.find(n => n.name === 'PC1').noconsole === true
             && !(await saved(page)).nodes.some(n => n.name !== 'PC1' && 'noconsole' in n));
         await page.locator('[data-field="noconsole"]').uncheck();
+        check('unticking removes the closed-console badge', (await page.locator('.ed-flag').count()) === 0);
         await act(page, 'save').click();
         await until(async() => !('noconsole' in ((await saved(page))?.nodes.find(n => n.name === 'PC1') || {noconsole: 1})));
         check('unticking drops noconsole', !('noconsole' in (await saved(page)).nodes.find(n => n.name === 'PC1')));
