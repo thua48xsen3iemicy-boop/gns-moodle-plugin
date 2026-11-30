@@ -58,6 +58,11 @@ const NOTE_COLORS = ["#d32f2f", "#f57c00", "#f9a825", "#388e3c", "#00897b", "#1e
 const esc = s => String(s === null || s === undefined ? "" : s)
   .replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const snap = v => Math.round(v / GRID) * GRID;
+/* The ticks of a device that limit its students (the order of the badges on the canvas): a lock, a struck clipboard. */
+const NODE_FLAGS = [
+  {field: "noconsole", text: "ed_flag_noconsole", glyph: "M-2.4 0v-2.4a2.4 2.4 0 0 1 4.8 0V0", solid: "M-4.2 0h8.4v5.4h-8.4z"},
+  {field: "nopaste", text: "ed_flag_nopaste", glyph: "M-3.8-3.6h7.6v9.4h-7.6zM-1.8-5.4h3.6v2.4h-3.6zM-5.6 5.6L5.6-5.6"},
+];
 const shortName = s => s.replace(/^GigabitEthernet/, "Gi").replace(/^FastEthernet/, "Fa").replace(/^Ethernet/, "e");
 
 /**
@@ -532,6 +537,18 @@ export const init = (prefix) => {
     }
   };
   const center = n => [n.x + W / 2, n.y + H / 2];
+  /* a badge on the right edge of a device: what a ticked restriction of the node takes from the students;
+     it lies with the names, above the labels of the ports, and a click on it is a click on the device */
+  const drawFlag = (i, f, x, y) => {
+    const b = el("g", {class: `ed-flag ${f.field}`, "data-flag": f.field, "data-node": i,
+      transform: `translate(${x} ${y})`}, lyr.names);
+    el("title", {}, b).textContent = str(f.text);
+    el("circle", {r: 10}, b);
+    el("path", {d: f.glyph}, b);
+    if (f.solid) {
+      el("path", {class: "solid", d: f.solid}, b);
+    }
+  };
 
   const renderScene = () => {
     Object.values(lyr).forEach(l => {
@@ -573,9 +590,13 @@ export const init = (prefix) => {
       const pickable = st.adding && segSel ? (canPreconfig(n) ? " pickable" : " nopick") : "";
       const cls = "node" + (sel ? " sel" : "") + (st.from === n.name ? " from" : "") + (bad.nodes.has(i) ? " bad" : "")
         + (imageOf(n) ? "" : " unknown") + role + pickable;
-      const g = el("g", {class: cls, "data-node": i, role: "button", "aria-label": n.name}, lyr.nodes);
+      const flags = NODE_FLAGS.filter(f => n[f.field]);
+      const label = [n.name].concat(flags.map(f => str(f.text))).join(", ");
+      const g = el("g", {class: cls, "data-node": i, role: "button", "aria-label": label}, lyr.nodes);
       el("rect", {class: "halo", x: cx - 31, y: cy - 31, width: 62, height: 62, rx: 12}, g);
       el("use", {href: `#${prefix}-ico-${iconOf(n)}`, x: cx - 22, y: cy - 22, width: 44, height: 44}, g);
+      /* the student restrictions of the node, so that the teacher sees them without opening every device */
+      flags.forEach((f, k) => drawFlag(i, f, cx + 29, cy - 20 + k * 22));
       /* имя — над подписями портов, как во вьюере */
       const t = el("text", {class: "nname", x: cx, y: cy + 42, "text-anchor": "middle", "data-node": i}, lyr.names);
       t.textContent = n.name;
