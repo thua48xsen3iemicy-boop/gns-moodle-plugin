@@ -1,9 +1,9 @@
 'use strict';
 /**
  * Checks the mode `wan` of the scheme (docs/lab-constructor/README.md §2.3) in Chromium: the whole topology is drawn,
- * the facts are gone but the address of the port that faces the provider (R1 Gi0/0 toward NAT1 in the demo lab),
- * the consoles add nothing to the scheme, no mask is read or written, and a teacher sees everything unless the switch
- * "As the student sees it" is on.
+ * L1 works as usual, L2 shows nothing, L3 only the addresses on the cable of the provider (R1 Gi0/0 toward NAT1 in the
+ * demo lab), no card has a question mark, the consoles add nothing to the scheme, no mask is read or written, and a
+ * teacher sees everything unless the switch "As the student sees it" is on.
  *
  *   cd plugin/devtools/ui-harness && npm install && node check_wan.js [--min] [--shots <dir>]
  *
@@ -64,9 +64,10 @@ const demo = JSON.parse(fs.readFileSync(path.join(__dirname, '../../plugin/demo/
 const idOf = name => demo.nodes.find(n => n.name === name).node_id;
 const NAMES = demo.nodes.map(n => n.name);
 const [R1, PC1] = ['R1', 'PC1'].map(idOf);
-// The address of R1 toward NAT1 stays; the other addresses of the lab (and of NAT1 itself) do not.
+// The address of R1 toward NAT1 stays; the other addresses of the lab do not.
 const WAN_IP = '192.168.122.10';
-const HIDDEN = ['10.0.12.1', '10.0.23.1', '10.1.10.11', '10.2.20.5', '192.168.122.1/'];
+const HIDDEN = ['10.0.12.1', '10.0.23.1', '10.1.10.11', '10.2.20.5'];
+const CLOSED = 'The scheme of this lab does not show it';
 const URL = (query = '') => `${BASE}/index.en.wan.html?fast${MIN ? '&min' : ''}${query}`;
 
 const node = (page, id) => page.locator(`.node[data-node="${id}"]`);
@@ -176,6 +177,31 @@ async function newPage(browser, problems) {
         check('...and every name', NAMES.every(n => names.includes(n)));
         check('the mode is announced in the title bar', (await page.locator('.demo', {hasText: 'External addresses'}).count()) === 1);
 
+        await layer(page, 'l1');
+        await page.screenshot({path: path.join(SHOTS, 'wan-0-l1.png')});
+        const pc1l1 = await cardText(page, PC1, 'l1');
+        check('L1 works as usual: the port of PC1 is up, no question mark', /\bup\b/.test(pc1l1) && !pc1l1.includes('?'),
+            JSON.stringify(pc1l1.slice(0, 200)));
+        const r1l1 = await cardText(page, R1, 'l1');
+        check('...and on R1', /\bup\b/.test(r1l1) && !r1l1.includes('?'), JSON.stringify(r1l1.slice(0, 200)));
+
+        await layer(page, 'l2');
+        await page.screenshot({path: path.join(SHOTS, 'wan-2-l2.png')});
+        const l2 = await page.locator('[data-region="lyrL2"]').evaluate(e => e.textContent.trim());
+        check('L2 on the scheme: no VLAN, no segment', l2 === '' && (await page.locator('.l2-scene *').count()) === 0, JSON.stringify(l2.slice(0, 200)));
+        check('...but the nodes are there over pale cables', (await page.locator('.node').first().isVisible())
+            && (await page.locator('.ghost-wire').count()) === demo.links.length);
+        const banner = await page.locator('[data-region="canvasEmpty"]').innerText();
+        check('...and it says the scheme does not show it', banner.includes(CLOSED), JSON.stringify(banner));
+        await page.locator('[data-region="overview"]').click();
+        const overview = await page.locator('[data-region="overviewPanel"]').innerText();
+        check('...the overview of L2 has no findings and no VLAN', /0 issues/i.test(overview) && !/VLAN \d/.test(overview),
+            JSON.stringify(overview.slice(0, 200)));
+        await page.locator('[data-region="overview"]').click();
+        const sw1l2 = await cardText(page, idOf('SW1'), 'l2');
+        check('L2 shows nothing: the card of SW1 says so, no question mark, no VLAN',
+            sw1l2.includes(CLOSED) && !sw1l2.includes('?') && !/VLAN \d/.test(sw1l2), JSON.stringify(sw1l2.slice(0, 200)));
+
         await layer(page, 'l3');
         const l3 = await sceneText(page);
         check('L3: the address of R1 toward the provider is on the scheme', l3.includes(WAN_IP), JSON.stringify(l3.slice(0, 200)));
@@ -183,10 +209,11 @@ async function newPage(browser, problems) {
         await page.screenshot({path: path.join(SHOTS, 'wan-1-l3.png')});
 
         const r1 = await cardText(page, R1, 'l3');
-        check('the L3 card of R1 has the address toward the provider only', r1.includes(WAN_IP) && !r1.includes('10.0.12.1'),
-            JSON.stringify(r1.slice(0, 240)));
+        check('the L3 card of R1 has the address toward the provider only, without routes or reach', r1.includes(WAN_IP)
+            && !r1.includes('10.0.12.1') && !/Gi0\/1/.test(r1) && !/Reach/i.test(r1) && !r1.includes('?'), JSON.stringify(r1.slice(0, 300)));
         const pc1 = await cardText(page, PC1, 'l3');
-        check('the workplace PC1 keeps no address', !pc1.includes('10.1.10.11'), JSON.stringify(pc1.slice(0, 200)));
+        check('PC1 (no cable to the provider) has no L3 on its card', pc1.includes(CLOSED) && !pc1.includes('10.1.10.11')
+            && !pc1.includes('?'), JSON.stringify(pc1.slice(0, 200)));
 
         // A command in the console of the workplace adds nothing to the scheme (the harness answers 10.1.10.77).
         await openConsole(page, PC1);

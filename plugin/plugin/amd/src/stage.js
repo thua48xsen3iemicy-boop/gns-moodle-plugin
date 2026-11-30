@@ -46,6 +46,7 @@ import {svgEl as el, store, fill} from 'mod_gns3lab/dom';
 import {derive, endIf, endState} from 'mod_gns3lab/facts';
 import {drawModel, layerModel} from 'mod_gns3lab/reveal';
 import {CanvasView, PORT_DOT} from 'mod_gns3lab/canvasview';
+import {hiddenL2} from 'mod_gns3lab/canvasfacts';
 
 const KMIN = 0.22, KMAX = 6;
 
@@ -511,12 +512,13 @@ export class Stage {
         const geo = linkGeometry(m), L = this.layer, D = this.der;
         // L2 draws its own segments; L3 draws the lines to the IP subnets over pale cables.
         if (L !== 'l2' && L !== 'l3') m.links.forEach(l => this.drawLink(l, geo.get(l.id)));
-        // L3 keeps the cables as pale lines for orientation, without ports, labels or clicks.
-        if (L === 'l3') m.links.forEach(l => {
+        // L3 keeps the cables as pale lines for orientation, without ports, labels or clicks; so does L2 of `wan`.
+        const bare = hiddenL2(this);
+        if (L === 'l3' || bare) m.links.forEach(l => {
             const g = geo.get(l.id);
             el('line', {x1: g.ax, y1: g.ay, x2: g.bx, y2: g.by, class: 'ghost-wire', 'aria-hidden': 'true'}, this.L.links);
         });
-        if (L === 'l2' && D) this.canvas.renderL2();
+        if (L === 'l2' && D && !bare) this.canvas.renderL2();
         if (L === 'l3' && D) this.canvas.renderL3();
         this.renderNodes();
         this.canvas.prepareLabels();

@@ -22,7 +22,7 @@
  */
 /* eslint-disable curly, max-len, jsdoc/require-jsdoc, no-eq-null */
 import {esc} from 'mod_gns3lab/model';
-import {objectData, factsStatus, groupOpen, layerHelp, layerIssues} from 'mod_gns3lab/canvasfacts';
+import {objectData, factsStatus, groupOpen, hiddenL2, layerHelp, layerIssues} from 'mod_gns3lab/canvasfacts';
 
 /**
  * A selector that finds the same control in a redrawn card.
@@ -223,7 +223,7 @@ export class Details {
             objects.push({kind: 'link', id: l.id, label: `${s.model.nodes.get(l.a.nodeId).name} ↔ ${s.model.nodes.get(l.b.nodeId).name}`,
                 note: !state || state.unknown ? this.t('unknown') : state.down ? this.t('blocked') : this.t('passing')});
         });
-        if (s.layer === 'l2') s.der?.l2.domains.filter(d => d.shown).forEach(d => objects.push({kind: 'vlan', id: d.id, label: d.label, note: `${d.where} · ${d.members.length} ${this.t('interfaces')}`}));
+        if (s.layer === 'l2' && !hiddenL2(s)) s.der?.l2.domains.filter(d => d.shown).forEach(d => objects.push({kind: 'vlan', id: d.id, label: d.label, note: `${d.where} · ${d.members.length} ${this.t('interfaces')}`}));
         if (s.layer === 'l3') s.canvas.subnets.forEach(x => objects.push({kind: 'subnet', id: x.key, label: x.key, note: `${x.members.length} ${this.t('interfaces')} · ${x.issues.length} ${this.t('issues')}`}));
         s.r('overviewTitle').textContent = this.strings.ui_overview + ' · ' + s.layer.toUpperCase();
         s.r('overviewLead').textContent = layerHelp(s, s.layer);

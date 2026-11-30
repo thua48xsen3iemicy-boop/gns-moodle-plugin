@@ -416,7 +416,7 @@ final class reveal_test extends \advanced_testcase {
         global $DB;
         // One login for all modes: setUser() again would start a new login, which the one-seat rule refuses.
         $this->setUser($this->student);
-        // wan keeps the starting nodes of the fog (PC1), but only a fog closes the consoles of the other nodes.
+        // Only a fog closes the consoles of the nodes it has not uncovered.
         foreach (['live', 'seen', 'wan'] as $mode) {
             $DB->set_field('gns3lab', 'factsview', $mode, ['id' => $this->lab->id]);
 

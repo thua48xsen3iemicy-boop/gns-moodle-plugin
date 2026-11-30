@@ -1,7 +1,7 @@
 // Checks the modes `seen`, `fog` and `wan` (docs/lab-constructor/README.md §2, §12) without Moodle or a browser: the groups a
 // command uncovers, the node, its interfaces, the cables and the neighbours that the facts uncover, the starting
 // nodes, a device without a console, the filtered facts, the findings that must not name what is hidden, and the mask
-// that only grows; in `wan`, the whole scheme with no facts but the MAC addresses and the addresses toward the ISP.
+// that only grows; in `wan`, the whole scheme with L1 as it is, no L2 and only the addresses on the cables of the ISP.
 //
 //   node plugin/devtools/check_reveal.mjs        (Node 22; exit code 1 if a scenario fails)
 import assert from 'node:assert/strict';
@@ -506,13 +506,14 @@ const wanFacts = () => ({
         ]},
     },
 });
-const wanScene = (start = ['WS']) => {
-    const model = buildModel(WAN_DOC);
-    return {model, ...rv.applyReveal({mode: 'wan', model, doc: wanFacts(), mask: rv.emptyMask(), start})};
+const wanScene = () => {
+    const model = buildModel(WAN_DOC), doc = wanFacts();
+    doc.nodes[R2].l1_ports = {ok: true, observed_at: '2026-11-30T10:00:00Z', ttl: 15, ports: [{port: {adapter: 0, port: 0}, state: 'up'}]};
+    return {model, ...rv.applyReveal({mode: 'wan', model, doc, mask: rv.emptyMask()})};
 };
 const byName = (doc, id) => Object.fromEntries((doc.nodes[id].interfaces || []).map(i => [i.name, i]));
 
-check('wan: a mode without a mask, the whole scheme is drawn and every group of a card is open', () => {
+check('wan: a mode without a mask, the whole scheme is drawn; L1 everywhere, L3 on the cables of the ISP, L2 nowhere', () => {
     assert.ok(rv.MODES.includes('wan'));
     assert.equal(rv.masked('wan'), false);
     assert.equal(rv.masked('fog'), true);
@@ -522,57 +523,57 @@ check('wan: a mode without a mask, the whole scheme is drawn and every group of 
     assert.deepEqual([...view.states.values()], [...model.nodes.keys()].map(() => 'open'));
     assert.deepEqual([...view.links].sort(), model.links.map(l => l.id).sort());
     assert.equal(view.ends.size, model.links.length * 2);
-    view.groups.forEach(set => assert.deepEqual([...set].sort(), [...rv.GROUPS].sort()));
+    const groups = Object.fromEntries([...view.groups].map(([id, set]) => [id, [...set].sort()]));
+    assert.deepEqual(groups, {[W]: ['l1', 'l3'], [I]: ['l1', 'l3'], [R2]: ['l1', 'l3'], [S2]: ['l1'], [P]: ['l1']});
     assert.equal(rv.drawModel(model, view).nodes.size, model.nodes.size);
     assert.equal(rv.layerModel(model, view).links.length, model.links.length);
 });
 
-check('wan: only the address of the port toward the ISP stays, with its sub-interfaces; MAC addresses stay', () => {
+check('wan: L1 stays as it is, the address only on the port toward the ISP and its sub-interfaces', () => {
     const {doc} = wanScene();
     const r1 = byName(doc, R2);
-    assert.deepEqual(r1['Ethernet0/0'], {name: 'Ethernet0/0', kind: 'physical', port: {adapter: 0, port: 0}, mac: 'aabb.cc00.0100', ipv4: ['198.18.2.10/24']});
+    assert.deepEqual(r1['Ethernet0/0'], {name: 'Ethernet0/0', kind: 'physical', port: {adapter: 0, port: 0},
+        admin: 'up', oper: 'up', mac: 'aabb.cc00.0100', ipv4: ['198.18.2.10/24']});
     assert.deepEqual(r1['Ethernet0/0.5'].ipv4, ['203.0.113.5/30']);
-    assert.equal(r1['Ethernet0/0.5'].dot1q, 5);
-    assert.deepEqual(r1['Ethernet0/1'], {name: 'Ethernet0/1', kind: 'physical', port: {adapter: 0, port: 1}, mac: 'aabb.cc00.0110'});
-    assert.equal(doc.nodes[R2].routes, undefined);
-    assert.equal(doc.nodes[R2].router_id, undefined);
-    // The switch keeps its MAC table, not its VLANs or switchports.
-    assert.deepEqual(doc.nodes[S2].mac_table.entries, [{mac: '50:5b:3c:0b:00:00', iface: 'Ethernet0/1', vlan: 1}]);
-    assert.equal(doc.nodes[S2].vlans, undefined);
-    assert.ok(Object.values(byName(doc, S2)).every(i => !('switchport' in i) && !('admin' in i) && !('oper' in i)));
-    // A host behind the router: its MAC address and nothing else.
-    assert.deepEqual(byName(doc, P).ens3, {name: 'ens3', kind: 'physical', port: {adapter: 0, port: 0}, mac: '50:5b:3c:0b:00:00'});
+    assert.deepEqual(r1['Ethernet0/1'], {name: 'Ethernet0/1', kind: 'physical', port: {adapter: 0, port: 1},
+        admin: 'up', oper: 'up', mac: 'aabb.cc00.0110'});
+    assert.equal(doc.nodes[R2].l1_ports.ports.length, 1);
+    for (const k of ['routes', 'router_id']) {
+        assert.equal(doc.nodes[R2][k], undefined, k);
+    }
+    // No L2 at all: no VLANs, switchports or MAC table; the ports keep their state.
+    for (const k of ['vlans', 'mac_table']) {
+        assert.equal(doc.nodes[S2][k], undefined, k);
+    }
+    assert.ok(Object.values(byName(doc, S2)).every(i => !('switchport' in i) && i.admin === 'up' && i.oper === 'up'));
+    // A host behind the router: L1 only.
+    assert.deepEqual(byName(doc, P).ens3, {name: 'ens3', kind: 'physical', port: {adapter: 0, port: 0},
+        admin: 'up', oper: 'up', mac: '50:5b:3c:0b:00:00'});
     assert.equal(doc.nodes[P].status, 'started');
 });
 
-check('wan: the starting node (the workplace) faces the ISP too and keeps no address; without starting nodes it does', () => {
+check('wan: the workplace on the ISP keeps its address too, without a gateway, routes or a hostname', () => {
     const {doc} = wanScene();
-    assert.deepEqual(byName(doc, W).ens3, {name: 'ens3', kind: 'physical', port: {adapter: 0, port: 0}, mac: '50:5b:3c:0a:00:00'});
+    assert.deepEqual(byName(doc, W).ens3.ipv4, ['198.18.1.100/24']);
+    assert.equal(byName(doc, W).ens3.gateway, undefined);
     for (const k of ['hostname', 'ip_forward', 'routes']) {
         assert.equal(doc.nodes[W][k], undefined, k);
     }
-    const plain = wanScene([]).doc;
-    assert.deepEqual(byName(plain, W).ens3.ipv4, ['198.18.1.100/24']);
-    assert.equal(byName(plain, W).ens3.gateway, undefined);
-    assert.deepEqual([...rv.wanPorts(buildModel(WAN_DOC), ['WS']).keys()], [R2]);
-    assert.deepEqual([...rv.wanPorts(buildModel(WAN_DOC), []).keys()].sort(), [W, R2].sort());
+    assert.deepEqual([...rv.wanPorts(buildModel(WAN_DOC)).keys()].sort(), [W, I, R2].sort());
 });
 
 check('wan: what the consoles showed is not laid over the facts, the mode uncovers nothing and keeps no mask', () => {
-    const page = new Page('wan', {start: ['WS']});
-    page.model = buildModel(WAN_DOC);
-    page.factsDoc = wanFacts();
-    assert.deepEqual(rv.revealByCommand({mode: 'wan', model: page.model, factsDoc: page.factsDoc, nodeId: W,
+    const model = buildModel(WAN_DOC), factsDoc = wanFacts();
+    assert.deepEqual(rv.revealByCommand({mode: 'wan', model, factsDoc, nodeId: W,
         result: interpret('linux', 'ip a', lines(IP_A))}), []);
-    assert.deepEqual(rv.settleReveal({mode: 'wan', model: page.model, factsDoc: page.factsDoc, seen: new Map(),
-        mask: rv.emptyMask()}).added, []);
+    assert.deepEqual(rv.settleReveal({mode: 'wan', model, factsDoc, seen: new Map(), mask: rv.emptyMask()}).added, []);
 });
 
 check('wan: the findings of the layers name no address that is hidden', () => {
     const {model, view, doc} = wanScene();
     const result = derive(rv.layerModel(model, view), doc);
     const text = JSON.stringify([result.der.l1.issues, result.der.l2.issues, result.der.l3.issues, result.der.rt.issues]);
-    ['10.0.0.1', '10.0.0.10', '198.18.1.100', '198.18.1.1'].forEach(ip => assert.ok(!text.includes(ip), `a finding names ${ip}: ${text}`));
+    ['10.0.0.1', '10.0.0.10', '198.18.1.1', '203.0.113.6'].forEach(ip => assert.ok(!text.includes(ip), `a finding names ${ip}: ${text}`));
 });
 
 /* ---------------- run ---------------- */

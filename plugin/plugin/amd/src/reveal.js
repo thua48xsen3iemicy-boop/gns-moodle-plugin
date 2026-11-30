@@ -17,8 +17,8 @@
  * The modes `seen`, `fog` and `wan` of the scheme: what a student has uncovered and what the scheme shows of it
  * (docs/lab-constructor/README.md §2).
  *
- * `wan` keeps no mask: the whole topology is drawn, the facts carry no data but the MAC addresses and the addresses of
- * the ports that face the provider (ISP) - the address a remote administrator is given (§2.3).
+ * `wan` keeps no mask: the whole topology is drawn with its layer L1 as in `live`; L2 shows nothing, L3 only the
+ * addresses on the cables of the provider (ISP) - the address a remote administrator is given (§2.3).
  *
  * Pure functions without DOM access. Everything is computed from the model of the lab (`.gns3`), the merged facts
  * (the deciding facts of the manager with what the student saw in the consoles, `consolefacts.mergeSeen`), the mask of
@@ -95,9 +95,9 @@ const IFACE_FIELDS = {
     routes: ['ospf'],
 };
 
-/** `wan`: fields of a node and of an interface that stay, and the field of a port that faces the provider. */
-const WAN_NODE = ['mac_table'];
-const WAN_IFACE = ['mac'];
+/** `wan`: fields of a node and of an interface that stay (L1 as it is), and the field of a port on a cable of the provider. */
+const WAN_NODE = ['l1_ports'];
+const WAN_IFACE = ['admin', 'oper', 'mac'];
 const WAN_ADDRESS = ['ipv4'];
 
 /** Fields of a node that come with it in any case: the state of the collection, not data of the device. */
@@ -492,7 +492,7 @@ const shown = state => state === 'known' || state === 'open';
  */
 export const applyReveal = ({mode, model, doc, mask, start = []}) => {
     if (mode === 'wan') {
-        return applyWan(model, doc, start);
+        return applyWan(model, doc);
     }
     if (!masked(mode)) {
         return {view: null, doc};
@@ -534,69 +534,64 @@ export const applyReveal = ({mode, model, doc, mask, start = []}) => {
 };
 
 /**
- * The ports that face the provider in `wan`: the ends of the cables between a provider (ISP, GNS3 cloud) and a node that
- * is neither a provider nor a starting node (the student's own workplace).
+ * The ports on the cables of the provider in `wan`: both ends of every cable between a provider (ISP, GNS3 cloud or NAT)
+ * and another node - the neighbours toward the ISP (the border router, the student's workplace) and the ISP itself.
  *
  * @param {object} model model of the lab
- * @param {string[]} start names of the starting nodes
- * @returns {Map<string, Set<string>>} node id -> "adapter/port" of its ports that face a provider
+ * @returns {Map<string, Set<string>>} node id -> "adapter/port" of its ports on such a cable
  */
-export const wanPorts = (model, start) => {
-    const own = startIds(model, start) || new Set();
+export const wanPorts = model => {
     const out = new Map();
     model.links.forEach(l => {
-        [[l.a, l.b], [l.b, l.a]].forEach(([here, there]) => {
-            const node = model.nodes.get(here.nodeId);
-            if (!node || isProvider(node) || own.has(here.nodeId) || !isProvider(model.nodes.get(there.nodeId))) {
-                return;
+        const a = model.nodes.get(l.a.nodeId), b = model.nodes.get(l.b.nodeId);
+        if (!a || !b || isProvider(a) === isProvider(b)) {
+            return;
+        }
+        [l.a, l.b].forEach(e => {
+            if (!out.has(e.nodeId)) {
+                out.set(e.nodeId, new Set());
             }
-            if (!out.has(here.nodeId)) {
-                out.set(here.nodeId, new Set());
-            }
-            out.get(here.nodeId).add(here.adapter + '/' + here.port);
+            out.get(e.nodeId).add(e.adapter + '/' + e.port);
         });
     });
     return out;
 };
 
 /**
- * `wan`: every node, cable and port is drawn, the facts are only the MAC addresses and the addresses toward the provider.
- *
- * Every group is open, so that the cards show their tables: what the facts do not carry reads as unknown there.
+ * `wan`: every node, cable and port is drawn. L1 is open everywhere; L3 only on the nodes with a port on a cable of the
+ * provider, which show the addresses of those ports alone; L2 nowhere.
  *
  * @param {object} model model of the lab
  * @param {object|null} doc deciding facts (what the consoles showed is not laid over them in this mode)
- * @param {string[]} start names of the starting nodes
  * @returns {{view: object, doc: object|null}}
  */
-const applyWan = (model, doc, start) => {
+const applyWan = (model, doc) => {
+    const facing = wanPorts(model);
     const states = new Map(), groups = new Map(), links = new Set(), ends = new Set();
     model.nodes.forEach(n => {
         states.set(n.id, 'open');
-        groups.set(n.id, new Set(GROUPS));
+        groups.set(n.id, new Set(facing.has(n.id) ? ['l1', 'l3'] : ['l1']));
     });
     model.links.forEach(l => {
         links.add(l.id);
         ends.add(endKey(l.a));
         ends.add(endKey(l.b));
     });
-    return {view: {mode: 'wan', states, links, ends, groups}, doc: wanDoc(model, doc, start)};
+    return {view: {mode: 'wan', states, links, ends, groups}, doc: wanDoc(doc, facing)};
 };
 
 /**
- * The facts of `wan`: the state of the collection, the MAC addresses (of the interfaces and the MAC tables of the
- * switches) and the IPv4 addresses of the interfaces on a port that faces the provider, with their sub-interfaces.
+ * The facts of `wan`: the state of the collection, L1 (the state of the ports, MAC addresses) and the IPv4 addresses of
+ * the interfaces on a port of a provider's cable, with their sub-interfaces.
  *
- * @param {object} model model of the lab
  * @param {object|null} doc facts document
- * @param {string[]} start names of the starting nodes
+ * @param {Map<string, Set<string>>} facing result of wanPorts()
  * @returns {object|null} a new document
  */
-const wanDoc = (model, doc, start) => {
+const wanDoc = (doc, facing) => {
     if (!doc || !doc.nodes) {
         return doc;
     }
-    const facing = wanPorts(model, start);
     const nodes = {};
     Object.entries(doc.nodes).forEach(([id, src]) => {
         if (!src || typeof src !== 'object') {

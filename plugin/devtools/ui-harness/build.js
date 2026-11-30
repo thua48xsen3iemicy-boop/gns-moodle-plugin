@@ -146,9 +146,9 @@ const shell = (lang, lab, body, mode = 'live', start = '', init = LAB_INIT) => f
     .replaceAll('{{lang}}', lang).replaceAll('{{lab}}', lab).replaceAll('{{mode}}', mode).replaceAll('{{start}}', start)
     .replace('{{init}}', () => THEME_INIT + init).replace('{{body}}', () => body);
 // The modes of the scheme (docs/lab-constructor/README.md §2): index.<lang>.seen.html, .fog.html, .fog-start.html
-// where the fog starts from PC1 (the activity setting `fogstart`), and .wan.html with the workplace PC1 (§2.3).
+// where the fog starts from PC1 (the activity setting `fogstart`), and .wan.html (only external addresses, §2.3).
 const MODES = {seen: {mode: 'seen', start: []}, fog: {mode: 'fog', start: []}, 'fog-start': {mode: 'fog', start: ['PC1']},
-    wan: {mode: 'wan', start: ['PC1']}};
+    wan: {mode: 'wan', start: []}};
 for (const lang of ['en', 'ru']) {
     fs.writeFileSync(path.join(dist, `index.${lang}.html`), shell(lang, '', page(lang)));
     for (const [lab, names] of Object.entries(EXTRA_LABS)) {

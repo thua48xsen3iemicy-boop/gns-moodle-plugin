@@ -89,7 +89,7 @@ class viewer implements renderable, templatable {
             $data->source = get_string('demosource', 'gns3lab');
         }
         $data->labname = $labname;
-        // What the scheme shows a student (live, seen, fog or wan) and the names of the starting nodes of a fog or wan.
+        // What the scheme shows a student (live, seen, fog or wan) and, for a fog, the names of the nodes it starts from.
         $data->factsview = reveal::mode($this->instance);
         $data->fogstart = reveal::start_names($this->instance);
         // Who may drive the lab at the same time (docs/seat.md): the page claims the seat unless the mode is `off`.

@@ -24,7 +24,7 @@
 /* eslint-disable curly, max-len, jsdoc/require-jsdoc, no-eq-null */
 import {svgEl as el, store} from 'mod_gns3lab/dom';
 import {clamp, isHost} from 'mod_gns3lab/model';
-import {factsStatus, layerHelp, layerIssues} from 'mod_gns3lab/canvasfacts';
+import {factsStatus, hiddenL2, layerHelp, layerIssues} from 'mod_gns3lab/canvasfacts';
 import {PILL_H, canvasL2, linkDirections} from 'mod_gns3lab/canvasmodel';
 import {linkOfIf, portStp, reach, stpBlocks, stpRoot, stpShort} from 'mod_gns3lab/facts';
 
@@ -151,7 +151,7 @@ export class CanvasView {
 
     reset() {
         this.rails = [];
-        this.l2 = this.stage.layer === 'l2' && this.stage.der ? canvasL2(this.stage) : null;
+        this.l2 = this.stage.layer === 'l2' && this.stage.der && !hiddenL2(this.stage) ? canvasL2(this.stage) : null;
         this.nodeLayer = null;
         this.subnets = (this.stage.der?.l3.subnets || []).map(x => ({...x, cx: x.x, cy: x.y}));
         this.routeArrows = [];
@@ -669,7 +669,8 @@ export class CanvasView {
     view() {
         const s = this.stage, inv = 1 / s.view.k;
         s.svg.style.setProperty('--node-ring', clamp(s.view.k, .5, 1.1) + 'px');
-        s.svg.dataset.factlayer = s.layer;
+        // L2 of `wan` has no scene of its own: the nodes over pale cables, the way L3 draws them.
+        s.svg.dataset.factlayer = hiddenL2(s) ? 'l3' : s.layer;
         s.svg.querySelectorAll('.pdot').forEach(dot => dot.setAttribute('r', PORT_DOT * inv));
         // A cable is one line until the scheme is zoomed in well; then its two directions with TX and RX.
         s.svg.dataset.duplex = s.view.k >= DUPLEX_K ? 'on' : 'off';
@@ -713,6 +714,7 @@ export class CanvasView {
         let empty = '';
         if (s.layer === 'l4') empty = s.s('ui_canvas_l4');
         else if (s.layer === 'l3' && !this.subnets.length) empty = s.s('ui_canvas_empty_l3');
+        else if (hiddenL2(s)) empty = s.s('ui_wan_closed');
         else if (s.layer === 'l2' && (!this.l2 || (!this.l2.virtuals.size && !this.l2.segments.length))) empty = s.s('ui_canvas_empty_l2');
         s.r('canvasEmpty').textContent = empty; s.r('canvasEmpty').hidden = !empty;
 
