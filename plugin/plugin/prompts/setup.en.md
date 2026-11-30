@@ -1,4 +1,4 @@
-<!-- gns3lab-setup-format: {"format": "gns3lab.lab/2", "field": "setup", "step_fields": ["config", "console", "id", "node", "run", "shell", "timeout", "title"], "run": ["id", "node", "run", "shell", "timeout", "title"], "config": ["config", "id", "node", "title"], "console": ["console", "id", "node", "timeout", "title"], "kinds": {"run": "qemu with a guest agent", "config": ["iou", "vpcs"], "console": ["iou"]}, "shells": ["sh", "routeros"], "limits": {"steps": 30, "title": 120, "run_bytes": 8000, "timeout": 120, "timeout_default": 60, "timeout_total": 600, "ios_config": 65536, "vpcs_script": 4096, "console": 4000, "console_line": 250}} -->
+<!-- gns3lab-setup-format: {"format": "gns3lab.lab/2", "field": "setup", "step_fields": ["config", "console", "id", "node", "run", "shell", "timeout", "title"], "run": ["id", "node", "run", "shell", "timeout", "title"], "config": ["config", "id", "node", "title"], "console": ["console", "id", "node", "timeout", "title"], "kinds": {"run": "qemu with a guest agent", "config": ["iou", "vpcs"], "console": ["iou"]}, "shells": ["sh", "routeros"], "limits": {"steps": 30, "title": 120, "run_bytes": 8000, "timeout": 120, "timeout_default": 60, "timeout_total": 600, "ios_config": 65536, "vpcs_script": 4096, "console": 4000, "console_line": 250}, "vars": {"name": "^[a-z][a-z0-9_]{0,31}$", "max": 20, "placeholder": "{{var.<name>}}", "in": ["run", "config", "console", "node"], "types": {"password": ["charset", "length", "type"], "int": ["max", "min", "type"], "choice": ["from", "type"], "node": ["from", "type"]}, "charsets": ["alnum", "digits", "lower"], "password_length": [4, 64], "password_default": [10, "alnum"], "from": 50, "choice": 64}} -->
 <!-- DRAFT. The text below these lines is shown to a teacher in the lab editor ("Setup" block, "Prompt for a neural
      network") and copied into a neural network. The text is written together with the owner (docs/lab-setup/README.md §6a).
      [[LAB]] — devices (kind, OS, shell, what a step is made of, cabled interfaces) and segments of the lab with
@@ -11,7 +11,8 @@ student gets the lab. The answer is JSON for the "Setup" field.
 
 ## Format
 
-Answer with one JSON object, no explanations and no Markdown: {"setup": [ ... ]}. Each item is a step:
+Answer with one JSON object, no explanations and no Markdown: {"setup": [ ... ]}, and with values of the student (below)
+{"vars": { ... }, "setup": [ ... ]}. Each item is a step:
 
 - "id" — lowercase Latin letters, digits, "-" and "_", up to 32 characters, unique.
 - "title" — what the step does, up to 120 characters. The teacher and the observer see it, the student does not.
@@ -36,6 +37,32 @@ Answer with one JSON object, no explanations and no Markdown: {"setup": [ ... ]}
   A step has exactly one of "config" and "console".
 
 At most 30 steps. No other fields.
+
+## Values of the student
+
+If the task wants students to differ (their own password, their own machine with a file, their own number), add
+"vars": values the system draws anew for each student when it creates the student's lab. Without such a request do not
+add "vars".
+
+- "vars" is an object {"name": {"type": …}}: a name of lowercase Latin letters, digits and "_", a letter first, up to 32
+  characters; at most 20 values. Types:
+  - "password": "length" 4…64 (10 by default), "charset": "alnum" (letters and digits without the look-alike 0 O 1 l I,
+    the default), "lower" (lowercase letters) or "digits";
+  - "int": a whole number from "min" to "max";
+  - "choice": one string of "from" (1…50 strings of up to 64 characters: Latin letters, digits, spaces inside and
+    . _ : / , @ + = -);
+  - "node": one device of "from" (names of devices of the lab).
+- A step takes a value as {{var.name}}:
+  - in "run" the system puts it in already quoted for the shell: write {{var.pw}} as a word of its own, without quotes
+    of your own and not inside '…' or "…" (printf '%s\n' {{var.pw}} > /root/pass.txt);
+  - in "config" and "console" as it is (username admin secret {{var.pw}}); a line of "console" does not start with a
+    value;
+  - "node": "{{var.keeper}}" (a value of type "node"): the step runs on the device drawn for the student. Every device
+    of its "from" must take such a step the same way: all Linux with "shell" "sh", or all IOL, or all VPCS.
+- "title" and "id" take no values. A value is the same in every step: the password on the switch and in the file of a
+  student match.
+- The student does not see the values (the teacher sees them on the student's lab). If the student must find a value,
+  put it where the work will find it: in a file on the drawn device.
 
 ## Rules
 
@@ -135,7 +162,8 @@ the student ("student").
 
 [[SETUP]]
 
-If there are steps already, return the whole new list: keep the fitting ones, fix or add what is needed. The task names
+If there are steps already, return the whole new list: keep the fitting ones, fix or add what is needed. Return "vars"
+whole if you change or add values (they replace the old ones); if you leave them as they are, you may leave them out. The task names
 the exceptions: if it asks only to add steps, return only the new ones, with ids not taken yet; if it asks to fix one
 step, return only that step, with the same id.
 

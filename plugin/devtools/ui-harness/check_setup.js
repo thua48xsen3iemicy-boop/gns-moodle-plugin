@@ -415,6 +415,82 @@ const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stu
         check('the answer replaces that step only', def.setup.length === 2 && def.setup[0].id === 'web'
             && /apt-get update/.test(def.setup[0].run) && def.setup[1].id === 'motd', JSON.stringify(def.setup));
 
+        // ---- The values of the student (a manager with setup-vars, docs/lab-setup/README.md §15).
+        await page.goto(`${BASE}/editor.ru.setup-vars.html${MIN}`);
+        await block.waitFor();
+        const vars = block.locator('[data-region="setupvars"]');
+        check('the block lists the values of the student with their kind',
+            /Значения студента/.test(await text(vars)) && /\{\{var\.pw\}\} — пароль, 8 символов \(alnum\)/.test(await text(vars))
+            && /\{\{var\.keeper\}\} — устройство, одно из: PC1, PC2/.test(await text(vars)), await text(vars));
+        check('steps that take the values have no problems; the step on a value shows its devices',
+            (await block.locator('.ed-setup-card.bad').count()) === 0
+            && /PC1, PC2/.test(await text(block.locator('[data-setup-step]').nth(1))));
+        await block.locator('[data-fold-name="manual"]').click();
+        const keeper = block.locator('[data-step="1"] [data-stfield="node"]');
+        check('the device of a step offers the value of type node, and the step keeps its script',
+            await keeper.inputValue() === '{{var.keeper}}'
+            && (await keeper.locator('option').evaluateAll(l => l.map(x => x.value))).includes('{{var.keeper}}')
+            && (await block.locator('[data-step="1"] [data-stfield="run"]').count()) === 1);
+        await block.locator('[data-act="setupprompt"]').click();
+        const varsPrompt = await dialog.locator('[data-prompt-text]').inputValue();
+        check('the prompt describes the values and carries those of the lab with the steps',
+            /## Значения студента/.test(varsPrompt) && /"vars": \{\s*"pw"/.test(varsPrompt)
+            && /"node": "\{\{var\.keeper\}\}"/.test(varsPrompt));
+        await dialog.locator('[data-prompt-tab="answer"]').first().click();
+        const withVars = (v, steps) => '```json\n' + JSON.stringify({vars: v, setup: steps}) + '\n```';
+        await dialog.locator('[data-prompt-answer]').fill(withVars({pw: {type: 'password', length: 12}},
+            [{id: 'bad', title: 'Bad', node: 'PC1', run: 'echo {{var.nope}} {{var.PW}}'}]));
+        check('the answer: an unknown value and a misspelt one are problems of its card',
+            /в лабе нет значения nope/.test(await text(dialog.locator('[data-answer-step]').first()))
+            && /\{\{var\.PW\}\} — не значение/.test(await text(dialog.locator('[data-answer-step]').first())));
+        await dialog.locator('[data-prompt-answer]').fill(withVars(
+            {pw: {type: 'password', length: 12}, host: {type: 'node', from: ['PC1', 'R1']}, port: {type: 'int', min: 2000,
+                max: 2999}},
+            [{id: 'f', title: 'File', node: 'PC1', run: 'echo {{var.pw}} {{var.port}} > /root/f'},
+                {id: 'mixed', title: 'Mixed', node: '{{var.host}}', run: 'true'}]));
+        check('a value of type node with devices that take different steps is a problem',
+            /должны принимать один и тот же шаг/.test(await text(dialog.locator('[data-answer-step]').nth(1))));
+        await dialog.locator('[data-prompt-answer]').fill(withVars(
+            {pw: {type: 'password', length: 12}, port: {type: 'int', min: 2000, max: 2999}},
+            [{id: 'f', title: 'File', node: 'PC1', run: 'echo {{var.pw}} {{var.port}} > /root/f'}]));
+        await dialog.locator('[data-prompt-validate]').click();
+        await until(async() => /Менеджер|менеджер/.test(await text(dialog.locator('[data-prompt-checked]'))));
+        const asked = await page.evaluate(() => window.__stub.editor.setupValidated.length);
+        await dialog.locator('[data-prompt-apply="replace"]').click();
+        await page.locator('[data-act="save"]').click();
+        await until(async() => (await saved(page)) && (await saved(page)).vars && (await saved(page)).vars.port);
+        def = await saved(page);
+        check('"Replace the setup" takes the steps and the values of the answer in one change',
+            asked > 0 && def.setup.length === 1 && JSON.stringify(Object.keys(def.vars).sort()) === '["port","pw"]'
+            && def.vars.pw.length === 12 && def.format === 'gns3lab.lab/2', JSON.stringify(def.vars));
+        await page.locator('[data-act="undo"]').click();
+        await page.locator('[data-act="save"]').click();
+        await until(async() => (await saved(page)).vars && (await saved(page)).vars.keeper);
+        check('"Undo" brings back the steps and the values together',
+            (await saved(page)).setup.length === 2 && !!(await saved(page)).vars.keeper);
+        await block.locator('[data-fold-name="vars"]').click();
+        const varsJson = block.locator('[data-setupvars]');
+        await varsJson.fill('["pw"]');
+        await varsJson.press('Tab');
+        check('values that are not an object of objects are refused with a message',
+            /не объект JSON/.test(await text(page.locator('[data-region="setupfielderror"]'))));
+        await varsJson.fill('{"pw": {"type": "password", "length": 3}}');
+        await varsJson.press('Tab');
+        check('the editor sees a wrong value and the steps that lose theirs',
+            /pw: длина — целое число от 4 до 64/.test(await text(vars))
+            && /в лабе нет значения keeper/.test(await text(block.locator('[data-setup-step]').nth(1))));
+
+        // ---- The lab page: the values of the student for an observer, never for the student.
+        await page.goto(`${BASE}/index.ru.html${Q}observer&labvars`);
+        const labVars = page.locator('[data-region="labvars"]');
+        await until(async() => labVars.isVisible(), 8000);
+        check('the observer sees the values of the student as text',
+            /Значения студента: keeper = MGR2, pw = k7RmP2xa/.test(await text(labVars)));
+        await page.goto(`${BASE}/index.ru.html${Q}fast&labvars`);
+        await page.locator('[data-region="start"]').click();
+        await until(async() => /запущена|Работает/i.test(await raw(page.locator('[data-region="status"]'))), 8000);
+        check('the student: no values on the page (the server does not send them)', await labVars.isHidden());
+
         check('no errors on the pages', !errors.length, errors.join(' | '));
     } catch (err) {
         check('the run completes', false, err && err.stack ? err.stack : String(err));

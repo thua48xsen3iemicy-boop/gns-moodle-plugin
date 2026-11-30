@@ -437,6 +437,13 @@ const EDITOR_SETUP = {
     nodes: EDITOR_SEGMENTED.nodes.concat([{name: 'ISP1', image: 'lab-uplink', x: 200, y: -160, adapters: 3, uplink_port: 0}]),
     setup: [{id: 'web', title: 'nginx on PC1', node: 'PC1', timeout: 90, run: 'apt-get install -y nginx >/dev/null'}],
 };
+const EDITOR_VARS = {
+    ...EDITOR_SETUP,
+    vars: {pw: {type: 'password', length: 8}, keeper: {type: 'node', from: ['PC1', 'PC2']}},
+    setup: [{id: 'r1', title: 'SSH on R1', node: 'R1', console: 'configure terminal\nusername u secret {{var.pw}}\nend'},
+        {id: 'keep', title: 'Password in a file', node: '{{var.keeper}}', shell: 'sh',
+            run: "printf '%s\\n' {{var.pw}} > /root/secret.txt"}],
+};
 const SETUP_AUTHORING = {format: 'gns3lab.lab/2', nodes: AUTHORING_LAB.nodes, links: [], segments: [],
     setup: [{id: 'web', title: 'nginx on PC1', node: 'PC1', run: 'apt-get install -y nginx'},
         {id: 'motd', title: 'motd on PC2', node: 'PC2', run: 'echo hi > /etc/motd'}]};
@@ -449,6 +456,9 @@ for (const lang of ['en', 'ru']) {
     // A manager with setup-iol-console: a step of an IOL node may type commands into its console.
     fs.writeFileSync(path.join(dist, `editor.${lang}.setup-console.html`), shell(lang, '',
         editorPage(lang, EDITOR_SETUP, true, {...flags, labsetupconsole: true}), 'live', '', EDITOR_INIT));
+    // A manager with setup-vars: the values of the student (`vars`) and a step on a value of type node.
+    fs.writeFileSync(path.join(dist, `editor.${lang}.setup-vars.html`), shell(lang, '',
+        editorPage(lang, EDITOR_VARS, true, {...flags, labsetupconsole: true, labsetupvars: true}), 'live', '', EDITOR_INIT));
     fs.writeFileSync(path.join(dist, `editor.${lang}.setup-authoring.html`), shell(lang, '',
         editorPage(lang, SETUP_AUTHORING, true, {...flags, imagecapture: true, userid: 42, manageimages: false,
             labname: 'Authoring lab', authoringurl: `authoring.${lang}.setup.html`}), 'live', '', EDITOR_INIT));

@@ -114,6 +114,9 @@ define([], function() {
             statusmessage: '',
             errorcode: session.status === 'failed' && cfg.setupfail ? 'SETUP_FAILED' : '',
             errorretryable: false,
+            // ?labvars: the values of the student drawn for this lab (CONTRACTS §2.3 vars): the server sends them only to an
+            // observer or the author, never to the student (session_data::export).
+            ...(cfg.labvars && cfg.observer ? {vars: [{name: 'keeper', value: 'MGR2'}, {name: 'pw', value: 'k7RmP2xa'}]} : {}),
             ...(session.status === 'failed' && cfg.setupfail && cfg.observer ? {setuperror: {step: 'web', node: 'PC1',
                 exitcode: 100, message: 'E: Unable to locate package <nginx>',
                 stdout: 'Reading package lists...\n<b>Building</b> dependency tree...\n',
@@ -695,7 +698,14 @@ define([], function() {
         // without a guest agent (qga: false), which only the manager knows; the stub remembers the steps it saw.
         editor.setupValidated.push(def.setup || null);
         (def.setup || []).forEach((step, i) => {
-            if (!names.has(step.node)) {
+            // A step on a value of type node (CONTRACTS §2.6 `vars`): the lab manager checks every device of the value.
+            const value = /^\{\{var\.([a-z][a-z0-9_]*)\}\}$/.exec(step.node || '');
+            if (value) {
+                const spec = (def.vars || {})[value[1]];
+                if (!spec || spec.type !== 'node') {
+                    problems.push({path: `setup[${i}].node`, code: 'unknown_reference', message: String(step.node)});
+                }
+            } else if (!names.has(step.node)) {
                 problems.push({path: `setup[${i}].node`, code: 'unknown_node', message: String(step.node)});
             } else if (step.node === 'PC2') {
                 problems.push({path: `setup[${i}].node`, code: 'setup_node_unsupported', message: 'PC2: no guest agent'});

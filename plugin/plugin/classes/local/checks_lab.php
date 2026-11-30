@@ -49,11 +49,12 @@ class checks_lab {
      *     {family, name}, guest, netconfig, uplink (adapter or null), randomifnames, ports [{adapter, port, name}]}],
      *     links [{a, b}] (ends {node, adapter, port}), segments (list), labchecks (gns3lab.checks/1 of the lab or null),
      *     setup [{id, title, node}] (the setup steps of the lab without their code: what the student is given,
-     *     docs/lab-setup/README.md §9)
+     *     docs/lab-setup/README.md §9), vars (the values of the student the lab draws, name => {type, …}, without any
+     *     value drawn: what a script may take as {{var.<name>}}, §15)
      */
     public static function context(string|array|null $lab): array {
         $out = ['found' => false, 'catalog' => is_string($lab), 'nodes' => [], 'links' => [], 'segments' => [],
-            'labchecks' => checks::lab_document($lab), 'setup' => []];
+            'labchecks' => checks::lab_document($lab), 'setup' => [], 'vars' => []];
         if (is_array($lab)) {
             $images = [];
             try {
@@ -98,6 +99,11 @@ class checks_lab {
                 if (is_array($step)) {
                     $out['setup'][] = ['id' => (string) ($step['id'] ?? ''), 'title' => (string) ($step['title'] ?? ''),
                         'node' => (string) ($step['node'] ?? '')];
+                }
+            }
+            foreach (is_array($lab['vars'] ?? null) ? $lab['vars'] : [] as $name => $spec) {
+                if (is_array($spec)) {
+                    $out['vars'][(string) $name] = $spec;
                 }
             }
             $out['found'] = true;

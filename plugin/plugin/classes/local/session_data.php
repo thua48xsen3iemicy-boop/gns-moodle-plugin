@@ -95,6 +95,10 @@ class session_data {
                 'stdout' => new external_value(PARAM_RAW, 'End of its stdout, text of the guest, may be empty', VALUE_DEFAULT, ''),
                 'stderr' => new external_value(PARAM_RAW, 'End of its stderr, text of the guest, may be empty', VALUE_DEFAULT, ''),
             ], 'Which setup step failed (CONTRACTS §2.3 setup_error): only to the lab author and observers', VALUE_OPTIONAL),
+            'vars' => new external_multiple_structure(new external_single_structure([
+                'name' => new external_value(PARAM_ALPHANUMEXT, 'Name of the value in the lab (vars)'),
+                'value' => new external_value(PARAM_RAW, 'The value drawn for the project of this session, as text'),
+            ]), 'Values of the student (CONTRACTS §2.3 vars): only to the lab author and observers', VALUE_OPTIONAL),
         ], 'Lab session', $required);
     }
 
@@ -102,10 +106,11 @@ class session_data {
      * Converts a manager session to the structure above.
      *
      * Which setup step failed (setuperror) is for the author of the lab and for observers only: the student gets the
-     * general text of SETUP_FAILED (docs/lab-setup/README.md §6). The caller decides, after checking the capability.
+     * general text of SETUP_FAILED (docs/lab-setup/README.md §6). So are the values drawn for the student's project
+     * (vars, §15): they are the answers of the student's task. The caller decides, after checking the capability.
      *
      * @param \stdClass $session session from manager_client
-     * @param bool $setupdetail add setuperror: the user is the author of the lab or may observe
+     * @param bool $setupdetail add setuperror and vars: the user is the author of the lab or may observe
      * @return array
      */
     public static function export(\stdClass $session, bool $setupdetail = false): array {
@@ -150,7 +155,29 @@ class session_data {
             'checkserror' => !empty($session->checks_error),
             'isosources' => self::iso_nodes($session, 'sources'),
             'isotargets' => self::iso_nodes($session, 'targets'),
-        ] + ($setupdetail ? self::setup_error($session) : []);
+        ] + ($setupdetail ? self::setup_error($session) + self::vars($session) : []);
+    }
+
+    /**
+     * The values of the student's project (manager CONTRACTS §2.3 `vars`) as ['vars' => [[name, value]…]] in the order
+     * of their names; only for the author and observers (export()).
+     *
+     * @param \stdClass $session session from manager_client
+     * @return array empty when the lab has no values
+     */
+    public static function vars(\stdClass $session): array {
+        $vars = $session->vars ?? null;
+        if (!$vars instanceof \stdClass) {
+            return [];
+        }
+        $out = [];
+        foreach (get_object_vars($vars) as $name => $value) {
+            if (preg_match('/^[a-z][a-z0-9_]{0,31}$/', (string) $name) && (is_string($value) || is_int($value))) {
+                $out[] = ['name' => (string) $name, 'value' => \core_text::substr((string) $value, 0, 64)];
+            }
+        }
+        usort($out, fn($a, $b) => strcmp($a['name'], $b['name']));
+        return $out ? ['vars' => array_slice($out, 0, 20)] : [];
     }
 
     /**

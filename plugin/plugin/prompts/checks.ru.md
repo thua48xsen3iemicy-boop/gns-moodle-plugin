@@ -1,4 +1,4 @@
-<!-- gns3lab-format: {"format": "gns3lab.checks/1", "checks_fields": ["addresses", "focus", "format", "groups", "network", "nodes", "persistence", "reachability", "rules", "scripts", "switches"], "script_fields": ["class", "expect", "group", "id", "needs", "node", "run", "shell", "timeout", "title"], "expect_fields": ["contains", "exit", "match", "not_contains"], "shells": ["sh", "powershell", "routeros"], "groups": ["l1", "l2", "addressing", "gateways", "routing", "host"], "classes": ["critical", "major", "minor", "note"], "limits": {"scripts": 20, "run_bytes": 8000, "timeout": 60, "timeout_default": 20, "timeout_total": 120, "pattern": 500, "strings": 10, "capture_bytes": 256}} -->
+<!-- gns3lab-format: {"format": "gns3lab.checks/1", "checks_fields": ["addresses", "focus", "format", "groups", "network", "nodes", "persistence", "reachability", "rules", "scripts", "switches"], "script_fields": ["class", "expect", "group", "id", "needs", "node", "run", "shell", "timeout", "title"], "expect_fields": ["contains", "exit", "match", "not_contains"], "shells": ["sh", "powershell", "routeros"], "groups": ["l1", "l2", "addressing", "gateways", "routing", "host"], "classes": ["critical", "major", "minor", "note"], "limits": {"scripts": 20, "run_bytes": 8000, "timeout": 60, "timeout_default": 20, "timeout_total": 120, "pattern": 500, "strings": 10, "capture_bytes": 256}, "lab_values": "{{var.<name>}}"} -->
 <!-- ЧЕРНОВИК. Текст ниже (после этих строк) показывается преподавателю в настройках активности («Что проверять»;
      у менеджера без activity-checks — в редакторе лабы) и копируется в нейросеть.
      [[LAB]] — устройства (ОС, оболочка, подключённые интерфейсы) и сегменты лабы (JSON, mod_gns3lab/labprompt), [[CHECKS]] — текущий документ проверок, [[TASK]] — что проверить.
@@ -47,6 +47,10 @@
   (в "run", "match", "contains", "not_contains"); такой скрипт ждёт прошлый, как с "needs". В "run" значение
   подставляется уже в кавычках — не бери его в кавычки сам. Значение — до 256 байт, в одну строку:
   пиши узкую группу (\S+), а не (.*).
+- Значения студента: если в описании лабы есть "vars" (значения, которые система разыгрывает для каждого студента:
+  пароль, устройство, число), скрипт берёт значение своего студента как {{var.имя}} — в "run" (уже в кавычках, не бери
+  в кавычки сам), "match", "contains", "not_contains". Так проверяется именно его ответ: "contains": ["{{var.pw}}"].
+  Скрипта с id "var" не бывает.
 - Преподаватель в отчёте видит код выхода, stdout и stderr скрипта: печатай то, по чему видно, что именно не так
   (адрес, ответ сервера, строку конфигурации), а не только «ok».
 - Одна поломка должна давать одну ошибку: если проверка B бессмысленна без A, поставь B "needs": ["a"].

@@ -79,6 +79,8 @@ class get_checks_lab extends external_api {
             'segments' => json_encode($ctx['segments'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'labchecks' => checks::encode_document($ctx['labchecks']),
             'setup' => $ctx['setup'] ?? [],
+            'vars' => !empty($ctx['vars']) ? json_encode((object) $ctx['vars'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                : '',
         ];
     }
 
@@ -140,6 +142,8 @@ class get_checks_lab extends external_api {
                 'title' => new external_value(PARAM_TEXT, 'What the step sets up'),
                 'node' => new external_value(PARAM_TEXT, 'Its node'),
             ]), 'Setup steps of the lab without their code (docs/lab-setup/README.md §9)', VALUE_DEFAULT, []),
+            'vars' => new external_value(PARAM_RAW,
+                'Values of the student the lab draws as JSON (name => kind, no value drawn), empty for none', VALUE_DEFAULT, ''),
         ]);
     }
 }

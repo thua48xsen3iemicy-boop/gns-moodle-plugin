@@ -189,6 +189,16 @@ class manager_client {
     }
 
     /**
+     * Whether the manager draws values for each project of a lab (`vars` of lab/2 and {{var.<name>}} in the setup steps
+     * and the check scripts, CONTRACTS §2.6, `setup-vars`).
+     *
+     * @return bool
+     */
+    public function supports_setup_vars(): bool {
+        return $this->supports_lab_setup() && $this->has_feature('setup-vars');
+    }
+
+    /**
      * Image catalog for the lab editor (MANAGER_REQUESTS П10), cached like the info.
      *
      * @return \stdClass[] images with id, title, kind, category, symbol, console_type, ram_mb, cpus, adapters,

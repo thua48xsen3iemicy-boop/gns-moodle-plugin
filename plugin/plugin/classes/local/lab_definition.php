@@ -51,6 +51,9 @@ class lab_definition {
     /** Longest list of setup steps as JSON (docs/lab-setup/README.md §4); the lab manager checks the steps themselves. */
     public const SETUP_MAX = 65536;
 
+    /** Longest object of values as JSON (manager CONTRACTS §2.6 `vars`: 20 values); the lab manager checks the values. */
+    public const VARS_MAX = 16384;
+
     /** Most segments in a lab, as in the lab manager. */
     public const MAX_SEGMENTS = 100;
 
@@ -345,6 +348,20 @@ class lab_definition {
             $def['segments'] = $segments;
             $def['setup'] = self::setup_objects($setup);
         }
+        if (isset($raw['vars']) && $raw['vars'] !== []) {
+            // Values drawn for each project of the lab (manager CONTRACTS §2.6 `vars`, docs/lab-setup/README.md §15):
+            // an object of objects; the names and the content are the manager's to check.
+            $vars = $raw['vars'];
+            if (
+                !is_array($vars) || array_is_list($vars) || strlen(json_encode($vars)) > self::VARS_MAX
+                || array_filter($vars, fn($spec) => !is_array($spec) || ($spec !== [] && array_is_list($spec)))
+            ) {
+                throw self::invalid('vars');
+            }
+            $def['format'] = self::FORMAT_2;
+            $def['segments'] = $segments;
+            $def['vars'] = self::vars_objects($vars);
+        }
         $annotations = self::annotations($raw[self::ANNOTATIONS] ?? []);
         if ($annotations) {
             $def[self::ANNOTATIONS] = $annotations;
@@ -593,13 +610,16 @@ class lab_definition {
         if (is_array($def) && is_array($def['setup'] ?? null)) {
             $def['setup'] = self::setup_objects($def['setup']);
         }
+        if (is_array($def) && is_array($def['vars'] ?? null)) {
+            $def['vars'] = self::vars_objects($def['vars']);
+        }
         return is_array($def) ? $def : self::empty('');
     }
 
     /**
      * The definition without its checks document; a lab/2 that had nothing but the checks becomes lab/1 again.
      *
-     * The setup steps stay: they are part of the lab (docs/lab-setup/README.md §1), not of the activities.
+     * The setup steps and the values stay: they are part of the lab (docs/lab-setup/README.md §1), not of the activities.
      *
      * @param array $def clean definition
      * @return array
@@ -609,11 +629,26 @@ class lab_definition {
             return $def;
         }
         unset($def['checks']);
-        if (empty($def['segments']) && empty($def['setup'])) {
+        if (empty($def['segments']) && empty($def['setup']) && empty($def['vars'])) {
             unset($def['segments']);
             $def['format'] = self::FORMAT;
         }
         return $def;
+    }
+
+    /**
+     * Keeps the values an object of objects once decoded into arrays: an empty one goes as {} (the lab manager answers
+     * `required` for its type, not `bad_type`).
+     *
+     * @param array $vars values decoded into arrays
+     * @return \stdClass name => spec
+     */
+    public static function vars_objects(array $vars): \stdClass {
+        $out = new \stdClass();
+        foreach ($vars as $name => $spec) {
+            $out->{$name} = $spec === [] ? new \stdClass() : $spec;
+        }
+        return $out;
     }
 
     /**

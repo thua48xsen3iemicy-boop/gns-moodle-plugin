@@ -97,6 +97,8 @@ export const init = (prefix) => {
   const withSetup = withSegments && !!D.labsetup;
   /* a setup step of an IOL node may type commands into its console (CONTRACTS §2.6 `console`, `setup-iol-console`) */
   const withSetupConsole = withSetup && !!D.labsetupconsole;
+  /* values drawn for each project, {{var.<name>}} in the steps (CONTRACTS §2.6 `vars`, `setup-vars`) */
+  const withSetupVars = withSetup && !!D.labsetupvars;
 
   const def = D.definition || {};
   const st = {
@@ -106,6 +108,8 @@ export const init = (prefix) => {
       segments: Array.isArray(def.segments) ? def.segments : [],
       checks: def.checks && typeof def.checks === "object" && !Array.isArray(def.checks) ? def.checks : null,
       setup: Array.isArray(def.setup) ? def.setup : [],
+      vars: def.vars && typeof def.vars === "object" && !Array.isArray(def.vars) && Object.keys(def.vars).length
+        ? def.vars : null,
       annotations: Array.isArray(def.annotations) ? def.annotations : [],
     },
     sel: null,
@@ -203,14 +207,15 @@ export const init = (prefix) => {
       }
     }
   };
-  /* a lab with segments, checks or setup steps is lab/2; the checks and the steps are kept even when this manager does
-     not take them, and the checks stay out of the lab when they belong to the activities */
-  const definition = (checks = activityChecks ? null : st.lab.checks, setup = st.lab.setup) => JSON.stringify(Object.assign(
-    st.lab.segments.length || checks || setup.length
-      ? Object.assign({format: Seg.FORMAT_2, nodes: st.lab.nodes, links: st.lab.links, segments: st.lab.segments},
-        checks ? {checks} : {}, setup.length ? {setup} : {})
-      : {format: FORMAT, nodes: st.lab.nodes, links: st.lab.links},
-    st.lab.annotations.length ? {annotations: st.lab.annotations} : {}));
+  /* a lab with segments, checks, setup steps or values is lab/2; the checks, the steps and the values are kept even when
+     this manager does not take them, and the checks stay out of the lab when they belong to the activities */
+  const definition = (checks = activityChecks ? null : st.lab.checks, setup = st.lab.setup, vars = st.lab.vars) =>
+    JSON.stringify(Object.assign(
+      st.lab.segments.length || checks || setup.length || vars
+        ? Object.assign({format: Seg.FORMAT_2, nodes: st.lab.nodes, links: st.lab.links, segments: st.lab.segments},
+          checks ? {checks} : {}, setup.length ? {setup} : {}, vars ? {vars} : {})
+        : {format: FORMAT, nodes: st.lab.nodes, links: st.lab.links},
+      st.lab.annotations.length ? {annotations: st.lab.annotations} : {}));
 
   /* ---------- изменения и отмена ---------- */
   const snapshot = () => JSON.stringify(st.lab);
@@ -1062,6 +1067,7 @@ export const init = (prefix) => {
       links: promptLinks(),
       segments: st.lab.segments,
       setup: st.lab.setup.map(x => ({title: x.title, node: x.node})),
+      vars: st.lab.vars,
     }),
     editable: withChecks && !activityChecks,
     withScripts, withNeeds,
@@ -1081,9 +1087,18 @@ export const init = (prefix) => {
     lab: () => ({nodes: st.lab.nodes.map(promptNode), links: promptLinks(), segments: st.lab.segments}),
     editable: withSetup,
     console: withSetupConsole,
+    withVars: withSetupVars,
+    getVars: () => st.lab.vars,
+    setVars: vars => change(() => {
+      st.lab.vars = vars;
+    }),
+    setBoth: (list, vars) => change(() => {
+      st.lab.setup = list;
+      st.lab.vars = vars && Object.keys(vars).length ? vars : null;
+    }),
     prompt: D.setupprompt || "",
-    validate: async list => (await call("mod_gns3lab_validate_lab", {labid: D.labid,
-      definition: definition(undefined, list)})).problems || [],
+    validate: async(list, vars) => (await call("mod_gns3lab_validate_lab", {labid: D.labid,
+      definition: definition(undefined, list, vars === undefined ? st.lab.vars : vars)})).problems || [],
     problems: () => st.problems,
     fieldError: text => fieldError(text),
     root,
