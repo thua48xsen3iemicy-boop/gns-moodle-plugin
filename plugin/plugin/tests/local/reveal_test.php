@@ -33,6 +33,7 @@ final class reveal_test extends \advanced_testcase {
         $this->assertSame('fog', reveal::mode((object) ['factsview' => 'fog']));
         $this->assertSame('seen', reveal::mode((object) ['factsview' => 'seen']));
         $this->assertSame('live', reveal::mode((object) ['factsview' => 'live']));
+        $this->assertSame('wan', reveal::mode((object) ['factsview' => 'wan']));
         $this->assertSame('live', reveal::mode((object) ['factsview' => 'nonsense']));
         $this->assertSame('live', reveal::mode((object) []));
     }
@@ -46,8 +47,11 @@ final class reveal_test extends \advanced_testcase {
         $this->assertSame('', reveal::encode_names([]));
     }
 
-    public function test_the_starting_nodes_matter_in_a_fog_only(): void {
+    public function test_the_starting_nodes_matter_in_a_fog_and_in_wan_only(): void {
         $this->assertSame(['R1'], reveal::start_names((object) ['factsview' => 'fog', 'fogstart' => '["R1"]']));
+        $this->assertSame(['WS'], reveal::start_names((object) ['factsview' => 'wan', 'fogstart' => '["WS"]']));
+        $this->assertTrue(reveal::has_start('wan'));
+        $this->assertFalse(reveal::has_start('live'));
         $this->assertSame([], reveal::start_names((object) ['factsview' => 'seen', 'fogstart' => '["R1"]']));
         $this->assertSame([], reveal::start_names((object) ['factsview' => 'fog', 'fogstart' => '']));
     }
@@ -61,6 +65,7 @@ final class reveal_test extends \advanced_testcase {
         $fog = $gen->create_module('gns3lab', ['course' => $course->id, 'factsview' => 'fog', 'fogstart' => ['R1', 'PC1', 'R1']]);
         $seen = $gen->create_module('gns3lab', ['course' => $course->id, 'factsview' => 'seen', 'fogstart' => ['R1']]);
         $odd = $gen->create_module('gns3lab', ['course' => $course->id, 'factsview' => 'odd']);
+        $wan = $gen->create_module('gns3lab', ['course' => $course->id, 'factsview' => 'wan', 'fogstart' => 'WS']);
         $plain = $gen->create_module('gns3lab', ['course' => $course->id]);
 
         $this->assertSame('fog', $DB->get_field('gns3lab', 'factsview', ['id' => $fog->id]));
@@ -69,6 +74,9 @@ final class reveal_test extends \advanced_testcase {
         $this->assertSame('seen', $DB->get_field('gns3lab', 'factsview', ['id' => $seen->id]));
         $this->assertEmpty($DB->get_field('gns3lab', 'fogstart', ['id' => $seen->id]));
         $this->assertSame('live', $DB->get_field('gns3lab', 'factsview', ['id' => $odd->id]));
+        // The workplace of wan is kept: its address toward the ISP is not shown.
+        $this->assertSame('wan', $DB->get_field('gns3lab', 'factsview', ['id' => $wan->id]));
+        $this->assertSame('["WS"]', $DB->get_field('gns3lab', 'fogstart', ['id' => $wan->id]));
         $this->assertSame('live', $DB->get_field('gns3lab', 'factsview', ['id' => $plain->id]));
     }
 

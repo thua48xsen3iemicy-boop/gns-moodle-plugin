@@ -39,6 +39,12 @@ class reveal {
     /** Nodes, interfaces and links are hidden until the student's actions uncover them. */
     public const FOG = 'fog';
 
+    /**
+     * The whole topology without facts but the MAC addresses and the addresses of the ports that face the ISP: a lab of
+     * remote administration (docs/lab-constructor/README.md §2.3). No mask: nothing is uncovered.
+     */
+    public const WAN = 'wan';
+
     /** The node was opened: its console printed something. */
     public const KIND_NODE = 'node';
 
@@ -75,7 +81,7 @@ class reveal {
      * @return string[]
      */
     public static function modes(): array {
-        return [self::LIVE, self::SEEN, self::FOG];
+        return [self::LIVE, self::SEEN, self::FOG, self::WAN];
     }
 
     /**
@@ -126,13 +132,24 @@ class reveal {
     }
 
     /**
-     * Names of the nodes a fog starts from; empty when every node starts as a silhouette.
+     * Whether a mode uses the starting nodes: a fog starts from them, wan keeps their addresses toward the ISP hidden.
+     *
+     * @param string $mode mode of the scheme
+     * @return bool
+     */
+    public static function has_start(string $mode): bool {
+        return $mode === self::FOG || $mode === self::WAN;
+    }
+
+    /**
+     * Names of the starting nodes: where a fog starts (empty when every node starts as a silhouette), or, in wan, the
+     * student's own workplaces.
      *
      * @param \stdClass $instance gns3lab record
      * @return string[]
      */
     public static function start_names(\stdClass $instance): array {
-        return self::mode($instance) === self::FOG ? self::parse_names($instance->fogstart ?? '') : [];
+        return self::has_start(self::mode($instance)) ? self::parse_names($instance->fogstart ?? '') : [];
     }
 
     /**
@@ -348,7 +365,8 @@ class reveal {
     public static function console_allowed(\stdClass $instance, int $userid, \stdClass $session, string $nodeid): bool {
         global $DB;
 
-        $start = self::start_names($instance);
+        // Only a fog keeps the consoles of the nodes it has not uncovered closed.
+        $start = self::mode($instance) === self::FOG ? self::start_names($instance) : [];
         if (!$start) {
             return true;
         }

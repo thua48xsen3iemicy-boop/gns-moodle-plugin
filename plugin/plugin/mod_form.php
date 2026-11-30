@@ -74,6 +74,7 @@ class mod_gns3lab_mod_form extends moodleform_mod {
             \mod_gns3lab\local\reveal::LIVE => get_string('factsview_live', 'gns3lab'),
             \mod_gns3lab\local\reveal::SEEN => get_string('factsview_seen', 'gns3lab'),
             \mod_gns3lab\local\reveal::FOG => get_string('factsview_fog', 'gns3lab'),
+            \mod_gns3lab\local\reveal::WAN => get_string('factsview_wan', 'gns3lab'),
         ]);
         $mform->setDefault('factsview', \mod_gns3lab\local\reveal::LIVE);
         $mform->addHelpButton('factsview', 'factsview', 'gns3lab');
@@ -87,7 +88,7 @@ class mod_gns3lab_mod_form extends moodleform_mod {
             $mform->addElement('text', 'fogstart', get_string('fogstart', 'gns3lab'), ['size' => '48']);
             $mform->setType('fogstart', PARAM_TEXT);
         }
-        $mform->hideIf('fogstart', 'factsview', 'neq', \mod_gns3lab\local\reveal::FOG);
+        $mform->hideIf('fogstart', 'factsview', 'in', [\mod_gns3lab\local\reveal::LIVE, \mod_gns3lab\local\reveal::SEEN]);
         $mform->addHelpButton('fogstart', 'fogstart', 'gns3lab');
 
         // Parallel work under one account (docs/seat.md): by default a lab is driven from one browser page at a time.
@@ -332,7 +333,7 @@ class mod_gns3lab_mod_form extends moodleform_mod {
         if ($this->_form->elementExists('checksdef')) {
             $errors += $this->checksdef_errors($data);
         }
-        if (($data['factsview'] ?? '') === \mod_gns3lab\local\reveal::FOG) {
+        if (\mod_gns3lab\local\reveal::has_start((string) ($data['factsview'] ?? ''))) {
             $error = $this->fogstart_error($data);
             if ($error !== '') {
                 $errors['fogstart'] = $error;

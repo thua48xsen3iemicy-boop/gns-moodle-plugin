@@ -339,18 +339,22 @@ $string['factsview_help'] = 'What the scheme shows the student.
 * **Everything the lab reports** - the scheme shows the state of the devices, the layers and what the student sees in the consoles, as before.
 * **Only what the student\'s commands show** - the scheme is drawn without data; a group of data of a device (ports, VLANs, addresses, routes) appears when the student runs a command that shows it.
 * **Fog** - devices, interfaces and cables are hidden; the student uncovers them with the output of the consoles and by raising interfaces.
+* **Only external addresses** - for labs of remote administration: the whole scheme is shown, but without the data of the lab. Only the MAC addresses (of the interfaces and the tables of the switches) and the IPv4 addresses of the ports that face the provider (ISP) stay: the address the student connects to. The consoles add nothing to the scheme.
 
 What the student has uncovered is kept per student. The teacher who looks at a student\'s lab sees everything. This is a teaching device, not protection: a curious student can read the topology in the browser tools.';
 $string['factsview_live'] = 'Everything the lab reports (default)';
 $string['factsview_seen'] = 'Only what the student\'s commands show';
+$string['factsview_wan'] = 'Only external addresses: no data on the scheme but the addresses of the ports toward the provider';
 $string['failedadmin'] = 'The lab failed to start. Tell your teacher the code: {$a}';
 $string['failedretry'] = 'The lab failed to start. Try starting it again.';
 $string['fit'] = 'Fit';
 $string['fit_help'] = 'Fit the whole topology (key 0)';
-$string['fogstart'] = 'Starting devices of the fog';
+$string['fogstart'] = 'Starting devices';
 $string['fogstart_help'] = 'Where the student starts in a fog.
 
-Leave it empty and every device is a silhouette: it has its place on the scheme and its console, but no name, no kind and no cables. Name devices (the names of the lab) and only they are silhouettes; all the others are hidden completely and are found by the cables that work. A device that is not found has no console.';
+Leave it empty and every device is a silhouette: it has its place on the scheme and its console, but no name, no kind and no cables. Name devices (the names of the lab) and only they are silhouettes; all the others are hidden completely and are found by the cables that work. A device that is not found has no console.
+
+In the mode "Only external addresses" name the student\'s workplace: it is connected to the provider too, but its address is not shown on the scheme. This mode closes no console: the lab editor has the checkbox "No console for students" for that.';
 $string['fogstartunknown'] = 'The lab has no devices named: {$a}.';
 $string['gatewaynotconfigured'] = 'The console gateway URL is not set: ask the site administrator.';
 $string['gatewayurl'] = 'Console gateway URL';
@@ -682,7 +686,7 @@ $string['ui_act_link_zoom'] = 'Zoom to the connection';
 $string['ui_act_zoom'] = 'Closer';
 $string['ui_act_zoom_node'] = 'Zoom to the node';
 $string['ui_as_student'] = 'As the student sees it';
-$string['ui_as_student_help'] = 'Show the scheme the way this student sees it in the explore or fog mode of the activity; otherwise you see everything';
+$string['ui_as_student_help'] = 'Show the scheme the way this student sees it in the explore, fog or external addresses mode of the activity; otherwise you see everything';
 $string['ui_bar_hide'] = 'Hide the bar under the terminal';
 $string['ui_bar_show'] = 'Show the snippets and the font size';
 $string['ui_cat_cloud'] = 'NAT / cloud';
@@ -779,6 +783,8 @@ $string['ui_mode_panel'] = 'Panel';
 $string['ui_mode_panel_help'] = 'The scheme and the consoles side by side';
 $string['ui_mode_seen_help'] = 'The scheme shows only what your commands in the consoles have uncovered';
 $string['ui_mode_seen_tag'] = 'Explore';
+$string['ui_mode_wan_help'] = 'The scheme has no data of the lab: only the MAC addresses and the addresses of the ports that face the provider are shown. Find out the rest on the devices';
+$string['ui_mode_wan_tag'] = 'External addresses';
 $string['ui_mode_windows'] = 'Windows';
 $string['ui_mode_windows_help'] = 'Consoles as windows over the scheme';
 $string['ui_modes'] = 'How to show the consoles';

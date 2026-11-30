@@ -24,7 +24,8 @@
  * polled facts at once, until the polled facts of that node change (docs/live-state.md §8).
  *
  * The activity chooses what the scheme shows (`factsview`): everything as above (`live`), only what the student's
- * commands uncover (`seen`), or a fog that the student's actions lift node by node (`fog`). What is uncovered is kept
+ * commands uncover (`seen`), a fog that the student's actions lift node by node (`fog`), or the whole topology with no
+ * facts but the MAC addresses and the addresses toward the ISP (`wan`, no mask). What is uncovered is kept
  * on the server per student (`mod_gns3lab_reveal`, docs/lab-constructor/README.md §2); the page applies it with
  * reveal.js. A teacher who looks at a student's lab sees everything, or, with a switch, what the student sees.
  *
@@ -41,7 +42,8 @@ import {getStrings} from 'core/str';
 import {STRING_KEYS as CONSOLE_KEYS} from 'mod_gns3lab/console';
 import {addSeen, fingerprint, interpret, mergeSeen, pruneSeen} from 'mod_gns3lab/consolefacts';
 import {
-    MAX_PER_CALL, MODES, applyReveal, emptyMask, maskAdd, maskFromItems, maskItems, revealByCommand, sendable, settleReveal,
+    MAX_PER_CALL, MODES, applyReveal, emptyMask, maskAdd, maskFromItems, maskItems, masked, revealByCommand, sendable,
+    settleReveal,
 } from 'mod_gns3lab/reveal';
 import {STRING_KEYS as SNIPPET_KEYS} from 'mod_gns3lab/snippets';
 import {Checks, STRING_KEYS as CHECK_KEYS} from 'mod_gns3lab/checks';
@@ -739,7 +741,7 @@ class LabPage {
     /**
      * The mode the scheme is drawn in: a teacher sees everything, unless the switch asks for what the student sees.
      *
-     * @returns {string} live, seen or fog
+     * @returns {string} live, seen, fog or wan
      */
     get viewMode() {
         return this.userid !== 0 && !this.asStudent ? 'live' : this.mode;
@@ -752,19 +754,20 @@ class LabPage {
      * @returns {{view: object|null, doc: object|null}} the view of reveal.js and the facts as it lets them through
      */
     scene(model = this.stage.base) {
-        const merged = mergeSeen(model, this.factsDoc, this.seen);
+        // In wan the consoles add nothing: what is run over SSH from the workplace would land on the workplace itself.
+        const merged = this.viewMode === 'wan' ? this.factsDoc : mergeSeen(model, this.factsDoc, this.seen);
         return applyReveal({mode: this.viewMode, model, doc: merged, mask: this.mask, start: this.start});
     }
 
     /* ---------------- what the student has uncovered ---------------- */
 
     /**
-     * Whether this page uncovers things: the owner of the lab in the modes seen and fog.
+     * Whether this page uncovers things: the owner of the lab in the modes seen and fog (wan keeps no mask).
      *
      * @returns {boolean}
      */
     get uncovering() {
-        return this.userid === 0 && this.mode !== 'live';
+        return this.userid === 0 && masked(this.mode);
     }
 
     /**
@@ -878,7 +881,7 @@ class LabPage {
         button.onclick = async() => {
             this.asStudent = !this.asStudent;
             button.setAttribute('aria-pressed', String(this.asStudent));
-            if (this.asStudent && !this.maskReady) {
+            if (this.asStudent && !this.maskReady && masked(this.mode)) {
                 await this.loadMask();
             }
             this.refreshScene();
