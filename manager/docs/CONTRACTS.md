@@ -1365,6 +1365,38 @@ gns3server (`iou_import`); продолжение проекта его не п�
 менеджер и слот выпускаются вместе; слот объявляет `iol-nvram` в `features` (§7). Ошибка записи (нет модуля, импорт или запись
 не удались) — лаба `FAILED`.
 
+🆕 **Консоль IOL для первой подготовки** (слот 0.33.0, возможность `iol-console`; до неё — `iol-cli`: строки по одной, ожидание
+приглашения 30 с, без ответов на вопросы и без сохранения). `provisioning[]` IOL-ноды слот вводит в её консоль Telnet один раз,
+при создании проекта, после старта всех нод (как у QEMU, ноды по очереди):
+- `command` — одна или несколько строк, только печатный ASCII и `\n` (иначе `422`); `timeout_seconds` — на всю команду. Строки
+  вводятся по одной, каждая после приглашения предыдущей (приглашение — `cli_prompt` на последней строке экрана); пустые строки
+  пропускаются. Каждая команда начинается в привилегированном режиме: если предыдущая оставила режим конфигурации, слот вводит `end`;
+- до первой команды слот будит консоль (Enter; первое приглашение ждёт `SLOT_IOL_CLI_BOOT_TIMEOUT`, по умолчанию 180 с), отвечает
+  «no» на диалог начальной настройки, «yes» на «terminate autoinstall?», Enter на «Press RETURN to get started», у приглашения
+  `>` вводит `enable`, затем `terminal length 0` и `terminal width 512`. Консоль просит логин или пароль — сбой;
+- вопросы IOS по ходу: `[confirm]` и значение по умолчанию в скобках (`Destination filename [startup-config]?`) — Enter,
+  `[yes/no]` — `no` (например, «заменить ключи RSA?» — ключи остаются), `(y/n)` — `n`, `--More--` — пробел;
+- ошибка строки — строка вывода, которая начинается с `%` и словами `Invalid`, `Incomplete`, `Ambiguous`, `Unknown`,
+  `Unrecognized`, `Error`, `Bad`, `Cannot`, `Can't`, `Please define` или содержит `overlaps with`; сообщения syslog
+  (`%FAC-N-MNEMONIC:`) и прочие строки с `%` (`% Generating 2048 bit RSA keys`) — не ошибки;
+- после последней команды: `end` (если открыт режим конфигурации), **`write memory`** (60 с; результат команд — в running-config,
+  а продолжение проекта стартует с NVRAM, которую слот пишет только при создании проекта), затем `terminal no length`,
+  `terminal no width`, `terminal history size 0` и `terminal no history size` (история строки консоли пуста: набранные строки,
+  в том числе пароли, студенту не достаются) и `disable`, если слот вводил `enable`.
+
+Сбой — лаба `FAILED`, у ошибки операции стабильный `code`, `message` (до ~200 символов) и `output` — `{"stdout": "<конец того, что
+напечатала консоль, до 4000 символов>", "stderr": ""}`:
+
+| `code` | `message` |
+|---|---|
+| `IOL_CLI_FAILED` | `IOL console command <n> line <m> failed on node <нода>: <строка IOS, до 100 символов>`; IOS спросил пароль — `…: IOS asks for a password (Password:)`; до первой команды — `IOL console failed on node <нода> before the first command: <причина>` (логин консоли, пароль `enable`) |
+| `IOL_CLI_TIMEOUT` | `IOL console command <n> line <m> timed out on node <нода> after <t> s: <последняя строка экрана>`; до команд — `IOL console showed no prompt on node <нода> in <t> s: …` |
+| `IOL_CLI_SAVE_FAILED` | `IOL console could not save the configuration on node <нода>: …` |
+
+`<n>` — номер команды в `provisioning[]` ноды с 1, `<m>` — номер строки в команде с 1 (пустые строки тоже считаются). Этот обмен
+не попадает в историю консоли (§6.2): её пишут только консоли, открытые через WebSocket слота, а до `READY` их нет. Без
+`iol-console` менеджер IOL-ноде `provisioning` не отправляет (§2.6, `console`).
+
 🆕 **Гость MikroTik RouterOS (CHR)** (слот 0.15.0, возможность `routeros`). Полей билета нет: слот узнаёт RouterOS у самого гостя,
 QGA `guest-get-osinfo` → `id: "routeros"` (CHR 7.25.1: `name: "RouterOS"`, `variant-id: "chr"`), один раз на ноду; агент без этой
 команды — Linux, как раньше. У такой ноды:
@@ -2186,6 +2218,7 @@ operation»), ничего не изменено. Ключ заглушки у �
 | `vnc` | слот | 🆕 `NodeSpec.console: "vnc"` и сырой поток RFB в консольном WS (§4.2); слот объявляет её в `features` (0.8.0); когда появится `requires`, лабы с такими узлами будут требовать её |
 | `collectors` | слот | ✅ (0.6.0) слот собирает факты о нодах: `GET /v1/labs/{project_id}/facts` и список `collectors` в `capabilities` (§4.6). 🆕 Слот 0.17.0 добавляет в список `linux.sys/1`, `linux.config/1`, `routeros.sys/1`; менеджер список не читает, новые поля приходят в `data` |
 | `iol-cli` | слот | provisioning IOL через CLI (`cli_prompt`) |
+| `iol-console` | слот | 🆕 (0.33.0) многострочные команды `provisioning[]` IOL, ответы на вопросы IOS, `enable`, `write memory` после команд, коды `IOL_CLI_FAILED`, `IOL_CLI_TIMEOUT`, `IOL_CLI_SAVE_FAILED` с номером команды и строки (§4.2). Нужна для шагов `console` преднастроя (§2.6) |
 | `routeros` | слот | 🆕 (0.15.0) гость MikroTik RouterOS (CHR): готовность без `serial-getty`, `provisioning` и `qga/exec` — скрипты RouterOS, коллектор `routeros.net/1` (§4.2, §4.6). Нужна для образов с `net_config: "routeros"`; менеджер и слот выпускаются вместе |
 | `iol-nvram` | слот | 🆕 `NodeSpec.nvram_config`: `startup-config` IOL кладётся в NVRAM при создании проекта, до первого старта (§4.2) |
 | `extra_disks` | менеджер | 🆕 (0.22.0) поле ноды `disks` в определении лабы, `extra_disks` образов и `limits.max_disk_gb` (§2.1, §2.6) |
