@@ -4,7 +4,8 @@ The script runs once as a `ProvisionCommand` through QGA, after the commands of 
   1. checks that the network mechanism declared by the image (`net_config`) really runs in the guest,
   2. finds the interfaces by MAC (the guest's ethernet interfaces sorted by MAC; adapter N is the N-th,
      because GNS3 gives adapter N the base MAC + N), never by name,
-  3. writes the files of the mechanism, removes what would override them, and applies them,
+  3. writes the files of the mechanism, removes what would override them, and applies them (ifupdown: the
+     interfaces first go down with their old stanzas and their DHCP clients are stopped),
   4. switches cloud-init's network part off (when the guest has cloud-init), so that it cannot rewrite the files
      on the next boot.
 
@@ -85,20 +86,42 @@ pick() {
 }
 '''
 
+# The guest may still be asking DHCP for an interface (ifup@<if> of allow-hotplug; without a server dhclient tries for
+# minutes and writes no pid file until it has a lease). That ifup holds the interface's lock, and ifdown would wait
+# for it past the time of the command: stop the unit and the dhclient of the interface first (ifupdown here, ifnames).
+DHCP_STOP = r'''t() { if has timeout; then timeout -k 5 20 "$@"; else "$@"; fi; }
+nodhcp() {
+  for c in /proc/[0-9]*/cmdline; do
+    l=$(tr '\0' ' ' < "$c" 2>/dev/null) || continue
+    case $l in dhclient*" $1 "|*/dhclient*" $1 ") c=${c#/proc/}; kill "${c%/cmdline}" 2>/dev/null || true;; esac
+  done
+}
+'''
+
 # cfg ADAPTER ADDRESS/PREFIX NETMASK [GATEWAY] writes the config; finish = cloud_off + apply.
 BODIES = {
-    "ifupdown": r'''D="$R/etc/network"
+    "ifupdown": DHCP_STOP + r'''D="$R/etc/network"
 F="$D/interfaces.d/gns3lab"
+N="$D/gns3lab.new"
 mkdir -p "$D/interfaces.d"
-: > "$F"
+: > "$N"
 NAMES=""
 cfg() {
   pick "$1"
   { echo "auto $IF"; echo "iface $IF inet static"; echo "    address ${2%/*}"; echo "    netmask $3"
-    if [ -n "${4-}" ]; then echo "    gateway $4"; fi; } >> "$F"
+    if [ -n "${4-}" ]; then echo "    gateway $4"; fi; } >> "$N"
   NAMES="$NAMES $IF"
 }
 apply() {
+  # Down with the stanza the interface came up with, before any file changes: an ifdown that reads the new static
+  # stanza leaves the DHCP client of the old one running, and dhcpcd then adds a 169.254.x.x address (IPv4LL).
+  for i in $NAMES; do
+    if has systemctl; then t systemctl stop "ifup@$i.service" >/dev/null 2>&1 || true; fi
+    nodhcp "$i"
+    t ifdown --force "$i" >/dev/null 2>&1 || true
+    if has dhcpcd; then dhcpcd -x "$i" >/dev/null 2>&1 || true; fi
+  done
+  mv "$N" "$F"
   if ! grep -Eqs '^[[:space:]]*source(-directory)?[[:space:]]+/etc/network/interfaces\.d' "$D/interfaces"; then
     echo 'source /etc/network/interfaces.d/*' >> "$D/interfaces"
   fi
@@ -121,6 +144,7 @@ skip { print "# gns3lab: " $0; next }
   done
   for i in $NAMES; do
     ifdown --force "$i" || true
+    if has ip; then ip -4 addr flush dev "$i" || true; fi  # What the old DHCP client left
     ifup "$i"
   done
 }
