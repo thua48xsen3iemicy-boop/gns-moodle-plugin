@@ -2,7 +2,7 @@
 /**
  * Checks the mode `wan` of the scheme (docs/lab-constructor/README.md §2.3) in Chromium: the whole topology is drawn,
  * L1 is the only layer, its cards carry the MAC table of a switch (no owner names) and the address of the port on the
- * cable of the provider (R1 Gi0/0 toward NAT1 in the demo lab), no card has a question mark, the consoles add nothing to
+ * cable of the provider (R1 Gi0/0 toward NAT1 in the demo lab), no overview or findings, no card has a question mark, the consoles add nothing to
  * the scheme, no mask is read or written, and a teacher sees everything unless the switch "As the student sees it" is on.
  *
  *   cd plugin/devtools/ui-harness && npm install && node check_wan.js [--min] [--shots <dir>]
@@ -210,6 +210,23 @@ async function newPage(browser, problems) {
         check('the scheme labels the port of R1 toward the provider with its address', l1.includes('Gi0/0' + WAN_IP));
         check('...and no other address of the lab', HIDDEN.every(ip => !l1.includes(ip)), HIDDEN.filter(ip => l1.includes(ip)).join());
 
+        // No overview of findings and no findings in a card: the cable SW2 - SRV1 is down in the demo lab.
+        check('the button "Overview" is not there', await page.locator('[data-region="overview"]').isHidden());
+        const linkCard = async p => {
+            await p.evaluate(() => {
+                const s = window.canvasStage;
+                s.select({kind: 'link', id: 'l-09'});
+                s.call('details', s.sel);
+            });
+            await p.locator('.object-card').waitFor();
+            const text = await p.locator('.object-card').innerText();
+            await p.keyboard.press('Escape');
+            return text;
+        };
+        const down = await linkCard(page);
+        check('the card of a cable that is down says nothing about why', /SW2 ↔ SRV1/.test(down) && !/Issues/.test(down),
+            JSON.stringify(down.slice(0, 300)));
+
         const pc1l1 = await cardText(page, PC1, 'l1');
         check('the card of PC1: L1 as usual, no MAC column, no question mark', /\bup\b/.test(pc1l1) && !/MAC address/.test(pc1l1)
             && !pc1l1.includes('?'), JSON.stringify(pc1l1.slice(0, 260)));
@@ -259,6 +276,8 @@ async function newPage(browser, problems) {
         await teacher.locator(`.node[data-node="${PC1}"]`).waitFor();
         await sleep(800);
         await captureStage(teacher);
+        check('a teacher has the button "Overview"', await teacher.locator('[data-region="overview"]').isVisible());
+        check('...and the findings of a cable that is down', /Issues/.test(await linkCard(teacher)));
         await layer(teacher, 'l3');
         check('a teacher sees every layer and every address', (await sceneText(teacher)).includes('10.0.12.1'));
         const asStudent = teacher.locator('[data-region="asStudent"]');
@@ -267,6 +286,7 @@ async function newPage(browser, problems) {
         const student = await until(async() => await teacher.evaluate(() => window.canvasStage.layer) === 'l1'
             && (await teacher.locator('[data-region="layerSeg"] [data-layer]').count()) === 1, 3000);
         check('the switch shows what the student sees: L1 alone', !!student);
+        check('...without the button "Overview"', await teacher.locator('[data-region="overview"]').isHidden());
         await asStudent.click();
         check('the switch off: every layer again', !!(await until(async() =>
             (await teacher.locator('[data-region="layerSeg"] [data-layer]').count()) === 4, 3000)));

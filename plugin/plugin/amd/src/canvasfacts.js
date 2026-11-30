@@ -28,6 +28,8 @@ import {linkDirections} from 'mod_gns3lab/canvasmodel';
 export const groupOpen = (s, n, layer) => !s.reveal || !!s.reveal.groups.get(n.id)?.has(layer);
 export const layerHelp = (s, layer) => s.s(layer === 'l4' ? 'ui_canvas_l4' : `ui_canvas_${layer}_help`);
 export const layerIssues = s => {
+    // `wan` gives the student no findings: what is wrong in the lab they find out on the devices.
+    if (s.reveal?.mode === 'wan') return [];
     const issues = [...(s.der?.[s.layer]?.issues || [])];
     s.fx?.nodes.forEach(f => {
         if (f.err) issues.unshift({sev: 'warn', text: (s.model.nodes.get(f.id)?.name || '?') + ': ' + s.s('ui_canvas_collection_error'), go: {kind: 'node', id: f.id}});
@@ -87,7 +89,7 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
                 return [name(e.nodeId), port(e), layer === 'l1' ? end?.unknown ? '?' : end?.down ? 'down' : i?.oper || '?'
                     : layer === 'l2' ? switchportText(s, i) : groupOpen(s, s.model.nodes.get(e.nodeId), 'l3')
                         ? [i, ...(f && i ? f.subs(i.name) : [])].filter(Boolean).flatMap(i => i.ipv4 || []).join(', ') || '—' : s.s('ui_fog_unexplored')];
-            }), related: [l.a, l.b].map(e => ({kind: 'node', id: e.nodeId, label: name(e.nodeId)})), messages: state?.why || [],
+            }), related: [l.a, l.b].map(e => ({kind: 'node', id: e.nodeId, label: name(e.nodeId)})), messages: s.reveal?.mode === 'wan' ? [] : state?.why || [],
             foot: t('link_foot'), focus: {cx: (s.model.nodes.get(l.a.nodeId).cx + s.model.nodes.get(l.b.nodeId).cx) / 2,
                 cy: (s.model.nodes.get(l.a.nodeId).cy + s.model.nodes.get(l.b.nodeId).cy) / 2}};
         if (layer === 'l1') data.directions = linkDirections(l).map(({from, to}) => [name(from.nodeId) + ' ' + port(from), name(to.nodeId) + ' ' + port(to)]);

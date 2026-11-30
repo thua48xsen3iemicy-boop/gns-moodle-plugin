@@ -704,6 +704,10 @@ export class CanvasView {
         s.r('factStatus').dataset.state = status.state;
         s.r('canvasFacts').textContent = status.text;
         s.r('issueCount').textContent = layerIssues(s).length;
+        // `wan` has no overview of findings: the button and its panel are not there.
+        const wan = s.reveal?.mode === 'wan';
+        s.r('overview').hidden = wan;
+        if (wan && !s.r('overviewPanel').hidden) s.call('closeOverlays');
         // While the page waits for the facts it asked for, the button stays busy (lab.js paintRefresh).
         const refresh = s.r('canvasRefresh');
         refresh.disabled = !s.factsLive || !s.liveDoc || refresh.dataset.state === 'busy';
