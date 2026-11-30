@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Checks the mode `wan` of the scheme (docs/lab-constructor/README.md §2.3) in Chromium: the whole topology is drawn,
- * L1 is the only layer, its cards carry the MAC addresses, the MAC table of a switch and the address of the port on the
+ * L1 is the only layer, its cards carry the MAC table of a switch (no owner names) and the address of the port on the
  * cable of the provider (R1 Gi0/0 toward NAT1 in the demo lab), no card has a question mark, the consoles add nothing to
  * the scheme, no mask is read or written, and a teacher sees everything unless the switch "As the student sees it" is on.
  *
@@ -211,7 +211,7 @@ async function newPage(browser, problems) {
         check('...and no other address of the lab', HIDDEN.every(ip => !l1.includes(ip)), HIDDEN.filter(ip => l1.includes(ip)).join());
 
         const pc1l1 = await cardText(page, PC1, 'l1');
-        check('the card of PC1: L1 as usual, a MAC column, no question mark', /\bup\b/.test(pc1l1) && /MAC/.test(pc1l1)
+        check('the card of PC1: L1 as usual, no MAC column, no question mark', /\bup\b/.test(pc1l1) && !/MAC address/.test(pc1l1)
             && !pc1l1.includes('?'), JSON.stringify(pc1l1.slice(0, 260)));
         check('...and no tab L2 or L3 in the card', !/\bL2\b|\bL3\b/.test(pc1l1.split('Facts')[0]), JSON.stringify(pc1l1.slice(0, 80)));
         const r1l1 = await cardText(page, R1, 'l1');
@@ -220,7 +220,8 @@ async function newPage(browser, problems) {
         const pc1 = await cardText(page, PC1, 'l1');
         check('PC1 (no cable to the provider) has no address', !pc1.includes('10.1.10.11') && !/Address toward the provider/.test(pc1));
 
-        // The MAC table of a switch: a learned address shows its port and the node it belongs to.
+        // The MAC table of a switch: a learned address shows its port, not the node it belongs to (even when the page
+        // knows the MAC of that node: the student matches it).
         await page.evaluate(([sw, pc]) => {
             const s = window.canvasStage, f = s.fx.nodes.get(sw), host = s.fx.nodes.get(pc);
             host.ifs[0].mac = '02:00:00:00:01:01';
@@ -234,8 +235,8 @@ async function newPage(browser, problems) {
         check('the L1 card of a switch has the MAC table', (await toggle.count()) === 1);
         await toggle.click();
         const table = await page.locator('.object-card').innerText();
-        check('...which shows the learned address, its port and its node', /02:00:00:00:01:01 · PC1/.test(table),
-            JSON.stringify(table.slice(0, 300)));
+        check('...which shows the learned address and its port, not its node', /02:00:00:00:01:01\s+e0\/1/.test(table)
+            && !/· PC1/.test(table), JSON.stringify(table.slice(0, 300)));
         await page.screenshot({path: path.join(SHOTS, 'wan-1-mac.png')});
         await page.keyboard.press('Escape');
 

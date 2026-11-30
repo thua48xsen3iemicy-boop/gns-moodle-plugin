@@ -17,9 +17,9 @@
  * The modes `seen`, `fog` and `wan` of the scheme: what a student has uncovered and what the scheme shows of it
  * (docs/lab-constructor/README.md §2).
  *
- * `wan` keeps no mask: the whole topology is drawn with the layer L1 alone, as in `live`, the MAC addresses (of the ports
- * and the MAC tables of the switches) and the addresses on the cables of the provider (ISP) - the address a remote
- * administrator is given (§2.3).
+ * `wan` keeps no mask: the whole topology is drawn with the layer L1 alone, as in `live`, the MAC tables of the switches
+ * (without the MAC addresses of the nodes: the student matches them) and the addresses on the cables of the provider
+ * (ISP) - the address a remote administrator is given (§2.3).
  *
  * Pure functions without DOM access. Everything is computed from the model of the lab (`.gns3`), the merged facts
  * (the deciding facts of the manager with what the student saw in the consoles, `consolefacts.mergeSeen`), the mask of
@@ -96,9 +96,12 @@ const IFACE_FIELDS = {
     routes: ['ospf'],
 };
 
-/** `wan`: fields of a node and of an interface that stay (L1, MAC addresses), and the field of a port on a provider's cable. */
+/**
+ * `wan`: fields of a node and of an interface that stay (L1, the MAC tables), and the field of a port on a provider's cable.
+ * The MAC address of an interface does not stay: it would name the owner of every entry of a MAC table.
+ */
 const WAN_NODE = ['l1_ports', 'mac_table'];
-const WAN_IFACE = ['admin', 'oper', 'mac'];
+const WAN_IFACE = ['admin', 'oper'];
 const WAN_ADDRESS = ['ipv4'];
 
 /** Fields of a node that come with it in any case: the state of the collection, not data of the device. */
@@ -560,7 +563,7 @@ export const wanPorts = model => {
 
 /**
  * `wan`: every node, cable and port is drawn, and the scheme offers L1 alone (stage.layers): its cards carry the MAC
- * addresses and, on a port on a cable of the provider, its address.
+ * tables of the switches and, on a port on a cable of the provider, its address.
  *
  * @param {object} model model of the lab
  * @param {object|null} doc deciding facts (what the consoles showed is not laid over them in this mode)
@@ -582,8 +585,8 @@ const applyWan = (model, doc) => {
 };
 
 /**
- * The facts of `wan`: the state of the collection, L1 (the state of the ports, MAC addresses), the MAC tables of the
- * switches and the IPv4 addresses of the interfaces on a port of a provider's cable, with their sub-interfaces.
+ * The facts of `wan`: the state of the collection, L1 (the state of the ports), the MAC tables of the switches and the
+ * IPv4 addresses of the interfaces on a port of a provider's cable, with their sub-interfaces.
  *
  * @param {object|null} doc facts document
  * @param {Map<string, Set<string>>} facing result of wanPorts()

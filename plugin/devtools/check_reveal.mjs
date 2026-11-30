@@ -1,7 +1,7 @@
 // Checks the modes `seen`, `fog` and `wan` (docs/lab-constructor/README.md §2, §12) without Moodle or a browser: the groups a
 // command uncovers, the node, its interfaces, the cables and the neighbours that the facts uncover, the starting
 // nodes, a device without a console, the filtered facts, the findings that must not name what is hidden, and the mask
-// that only grows; in `wan`, the whole scheme with L1 alone, the MAC addresses and the addresses on the cables of the ISP.
+// that only grows; in `wan`, the whole scheme with L1 alone, the MAC tables and the addresses on the cables of the ISP.
 //
 //   node plugin/devtools/check_reveal.mjs        (Node 22; exit code 1 if a scenario fails)
 import assert from 'node:assert/strict';
@@ -21,7 +21,7 @@ export async function load(url, context, next) {
     return next(url, url.startsWith(src) && !url.endsWith('/xterm.js') ? {...context, format: 'module'} : context);
 }`));
 const {buildModel} = await import(srcUrl + 'model.js');
-const {derive} = await import(srcUrl + 'facts.js');
+const {derive, macTable} = await import(srcUrl + 'facts.js');
 const {addSeen, interpret, mergeSeen} = await import(srcUrl + 'consolefacts.js');
 const rv = await import(srcUrl + 'reveal.js');
 
@@ -533,22 +533,37 @@ check('wan: L1 stays as it is, the address only on the port toward the ISP and i
     const {doc} = wanScene();
     const r1 = byName(doc, R2);
     assert.deepEqual(r1['Ethernet0/0'], {name: 'Ethernet0/0', kind: 'physical', port: {adapter: 0, port: 0},
-        admin: 'up', oper: 'up', mac: 'aabb.cc00.0100', ipv4: ['198.18.2.10/24']});
+        admin: 'up', oper: 'up', ipv4: ['198.18.2.10/24']});
     assert.deepEqual(r1['Ethernet0/0.5'].ipv4, ['203.0.113.5/30']);
     assert.deepEqual(r1['Ethernet0/1'], {name: 'Ethernet0/1', kind: 'physical', port: {adapter: 0, port: 1},
-        admin: 'up', oper: 'up', mac: 'aabb.cc00.0110'});
+        admin: 'up', oper: 'up'});
     assert.equal(doc.nodes[R2].l1_ports.ports.length, 1);
     for (const k of ['routes', 'router_id']) {
         assert.equal(doc.nodes[R2][k], undefined, k);
     }
     // The MAC table of the switch stays (the student finds their node by it); VLANs and switchports do not.
     assert.deepEqual(doc.nodes[S2].mac_table.entries, [{mac: '50:5b:3c:0b:00:00', iface: 'Ethernet0/1', vlan: 1}]);
+    // No interface keeps its MAC address: the table cannot name the node an entry belongs to.
+    Object.values(doc.nodes).forEach(n => (n.interfaces || []).forEach(i => assert.ok(!('mac' in i), i.name)));
     assert.equal(doc.nodes[S2].vlans, undefined);
     assert.ok(Object.values(byName(doc, S2)).every(i => !('switchport' in i) && i.admin === 'up' && i.oper === 'up'));
     // A host behind the router: L1 only.
     assert.deepEqual(byName(doc, P).ens3, {name: 'ens3', kind: 'physical', port: {adapter: 0, port: 0},
-        admin: 'up', oper: 'up', mac: '50:5b:3c:0b:00:00'});
+        admin: 'up', oper: 'up'});
     assert.equal(doc.nodes[P].status, 'started');
+});
+
+check('wan: the MAC table names the port of an entry, not its node', () => {
+    const {model, view, doc} = wanScene();
+    const lm = rv.layerModel(model, view);
+    const rows = macTable(lm, derive(lm, doc).fx, S2).rows;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].mac, '50:5b:3c:0b:00:00');
+    assert.equal(rows[0].iface, 'Ethernet0/1');
+    assert.equal(rows[0].owner, null);
+    // In live the same entry names PC1.
+    const full = macTable(model, derive(model, wanFacts()).fx, S2).rows;
+    assert.equal(full[0].owner && full[0].owner.node, 'PC1');
 });
 
 check('wan: the workplace on the ISP keeps its address too, without a gateway, routes or a hostname', () => {

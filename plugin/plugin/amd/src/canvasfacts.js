@@ -117,7 +117,8 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
     if ((layer === 'l2' || wan) && panel === 'mac') {
         const table = macTable(s.model, s.fx, n.id);
         return {...data, kind: (wan ? 'L1 / ' : 'L2 / ') + s.s('ui_mac_table'), heads: [s.s('ui_mac_col_mac'), s.s('ui_mac_col_port'), s.s('ui_mac_col_vlan')],
-            rows: (table?.rows || []).map(r => Object.assign([r.mac + (r.owner ? ' · ' + r.owner.node : ''), r.iface, r.vlan], {go: r.link ? {kind: 'link', id: r.link} : null})),
+            // wan: the student matches the address with their own node; the table does not name it.
+            rows: (table?.rows || []).map(r => Object.assign([r.mac + (r.owner && !wan ? ' · ' + r.owner.node : ''), r.iface, r.vlan], {go: r.link ? {kind: 'link', id: r.link} : null})),
             empty: table ? s.s('ui_mac_empty') : t('mac_missing'), foot: table?.truncated ? s.s('ui_mac_truncated') : s.s('ui_mac_note')};
     }
     if (!ints.length) return {...data, heads: [], rows: [], empty: s.s('ui_facts_never')};
@@ -130,14 +131,12 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
             if (l) data.related.push({kind: 'link', id: l.id, label: i.name});
             const end = endState(s.der, {nodeId: n.id, adapter: i.port.adapter, port: i.port.port});
             const mirrored = !end || end.unknown ? '?' : end.down ? 'down' : 'up';
-            const row = [i.name, cell(i, 'admin', i.mirror ? mirrored : i.admin || '?'),
+            return [i.name, cell(i, 'admin', i.mirror ? mirrored : i.admin || '?'),
                 cell(i, 'oper', i.mirror ? mirrored : end?.unknown ? '?' : end?.down ? 'down' : i.oper || '?')];
-            return wan ? [...row, i.mac || '—'] : row;
         });
-        // `wan` shows L1 alone: the MAC addresses tell the student which node is theirs, and the port on a cable of the
-        // provider has its address (the address of the border router a remote administrator is given).
+        // `wan` shows L1 alone; the port on a cable of the provider has its address (the address of the border router a
+        // remote administrator is given).
         if (wan) {
-            data.heads.push(s.s('ui_mac_col_mac'));
             const addressed = ints.filter(i => i.ipv4?.length);
             if (addressed.length) data.sections.push({title: s.s('ui_wan_address'), heads: [t('interface'), 'IPV4'],
                 rows: addressed.map(i => [i.name, i.ipv4.join(', ')])});
