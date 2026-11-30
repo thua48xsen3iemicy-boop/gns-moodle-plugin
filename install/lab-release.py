@@ -334,7 +334,7 @@ def slot_identity(root, entries):
     nested = read_json(Path(root) / "slot/release.json")
     require(isinstance(nested, dict) and set(nested) == {"version", "build_id", "files"},
             "Unsupported Slot manifest")
-    require(nested["version"] == "0.32.1" and isinstance(nested["build_id"], str)
+    require(nested["version"] == "0.33.0" and isinstance(nested["build_id"], str)
             and nested["build_id"] and isinstance(nested["files"], dict)
             and SLOT_REQUIRED <= nested["files"].keys(), "Incomplete Slot identity")
     require(nested["files"] == slot_projection(entries), "Nested Slot manifest disagrees with payload")
@@ -711,6 +711,7 @@ SOURCE_FILES = (
     'slot/tests/test_facts.py',
     'slot/tests/test_fencing.py',
     'slot/tests/test_fixed_mount.py',
+    'slot/tests/test_iol_cli.py',
     'slot/tests/test_iol_nvram.py',
     'slot/tests/test_disks.py',
     'slot/tests/test_iso.py',
