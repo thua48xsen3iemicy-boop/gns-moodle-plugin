@@ -51,6 +51,21 @@
   строки конфигурации; выше/ниже, удалить, добавить) и «Преднастрой в JSON». Неверный JSON — сообщение под блоком.
 - «Проверить» всей лабы показывает находки шагов в общем списке как «Преднастрой · <шаг> · <поле>» и на карточке шага.
 - Без `lab-setup` у менеджера шаги черновика видны карточками только для чтения и остаются в определении.
+- 🆕 (0.60.0, менеджер 0.49.0, слот 0.33.0) Команды в консоли IOL — поле `console` шага (CONTRACTS §2.6, проект
+  `../../docs/lab-setup/README.md` §14). Возможность менеджера `setup-iol-console`: `editor.php` отдаёт `labsetupconsole`,
+  `editor.js` — `console` в `setupform.create`. С ней:
+  - в `[[LAB]]` у IOL `"step": ["config", "console"]` (у VPCS — по-прежнему `"config"`), промпт (`prompts/setup.*.md`)
+    описывает `console`: привилегированный режим, `configure terminal` … `end` сам автор, до 4000 символов и 250 в строке,
+    без `?` и `reload`, `timeout`; когда `console`, а когда `config`; SSH на IOL — шагом `console` (домен, `crypto key
+    generate rsa general-keys modulus 2048`, пользователь, `line vty`); `write memory` не нужен — система сохраняет сама;
+  - карточка шага `console` — «команды в консоли» и время; ручные поля IOL — «Шаг на IOL»: «строки startup-config» или
+    «команды в консоли» (`data-stfield="stmode"`: строки переходят в другое поле, у `config` время убирается), у консоли —
+    поле команд и время;
+  - `problemsOf(list, nodes, str, {console})` видит: `console` не у IOL, оба поля сразу, пустые команды, не ASCII, больше
+    4000 символов, строка длиннее 250, `?`, `reload` (и сокращения от `rel`), время вне 1…120; время шага `console` идёт в
+    сумму 600 с. Без возможности у менеджера шаг `console` — находка «менеджер лаб не вводит команды в консоль IOL».
+  - Сбой строки — обычный `SETUP_FAILED`: в строке шага код `1` и `message` менеджера `line <m>: <ответ IOS>`, «Вывод
+    шага» — конец консоли, «Промпт: исправить шаг» кладёт в задачу команды шага.
 
 ## 3. Сбой шага (`SETUP_FAILED`)
 
@@ -88,9 +103,16 @@
 ## 5. Проверки
 
 - Браузер: `devtools/ui-harness/check_setup.js [--min]` (страницы `editor.<язык>.setup.html`, `.setup-kept.html`,
-  `.setup-authoring.html`, `authoring.<язык>.setup.html`, `index.<язык>.html?setupfail[&observer]`; нужен mock-менеджер с
+  🆕 `.setup-console.html` (менеджер с `setup-iol-console`), `.setup-authoring.html`, `authoring.<язык>.setup.html`, `index.<язык>.html?setupfail[&observer]`; нужен mock-менеджер с
   aiohttp). Окно промпта проверок — прежние `check_editor.js`, `check_checksform.js`.
-- Mock-менеджер: `lab-setup`, `lab/2` с `setup`, `POST /mock/setup/fail-next` (докстрока `mock_manager.py`).
+- Mock-менеджер: `lab-setup`, 🆕 `setup-iol-console` (поле `console` у IOL), `lab/2` с `setup`, `POST /mock/setup/fail-next`
+  (докстрока `mock_manager.py`).
+- 🆕 `amd/build` в 0.60.0 пересобран без полного Moodle, кэшем `devtools/prepare_zip.sh` (Moodle 5.1 с закреплённым
+  коммитом, `grunt amd` с ESLint). В сессии агента `npm ci` не смог скачать два пакета с github.com (`shifter`, `istanbul`:
+  YUI и покрытие, для `grunt amd` не нужны), их убрали из `package.json`/`npm-shrinkwrap.json` кэша. Этот набор собирает
+  модули, которые не менялись, иначе, чем лежит в репозитории (другие размеры), поэтому в репозиторий взяты только
+  `setupform` и `editor` — модули, поведение которых изменено (в `session.js` только перенесена строка: ESLint Moodle не
+  пропускал её длину). Полная пересборка `prepare_zip.sh` у владельца перепишет и остальные: это ожидаемо.
 - PHPUnit: `tests/external/lab_setup_test.php`.
 
 ## 6. Что проверить на стенде
@@ -102,3 +124,6 @@
    заменяет только этот шаг; страница студента — общий текст, наблюдатель — строка шага без кнопки.
 4. Образ без гостевого агента (`qga: false`): шаг на нём — находка менеджера на карточке.
 5. Промпт проверок в форме активности на версии с шагами — в `[[LAB]]` есть `setup` с названиями, без кода.
+6. 🆕 Менеджер 0.49.0+, слот 0.33.0+, плагин 0.60.0: в ручных полях шага IOL — «Шаг на IOL»; в промпте у IOL `"step":
+   ["config", "console"]`; шаг `console` с SSH (`docs/lab-setup/README.md` §14.6) проходит «Проверить у менеджера» и
+   авторский запуск. С менеджером старше 0.49.0 поля «Шаг на IOL» нет, шаг `console` — находка редактора.

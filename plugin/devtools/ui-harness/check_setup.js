@@ -7,8 +7,9 @@
  * "Replace the setup" and "Add to the existing steps" are one change each, undone by "Undo"; the manual fields and the
  * JSON; a manager without lab-setup shows the steps read only. The lab page: SETUP_FAILED is a general text for the
  * student and the step for an observer. The authoring run (mock manager): a failed step offers "Prompt: fix the step",
- * which opens the window in the editor, and the answer replaces that step only. The checks prompt of an activity names
- * the setup steps of its lab without their code.
+ * which opens the window in the editor, and the answer replaces that step only. Console steps of IOL (`console`, a
+ * manager with setup-iol-console): the prompt, the cards, the problems and the manual fields. The checks prompt of an
+ * activity names the setup steps of its lab without their code.
  *
  *   cd plugin/devtools/ui-harness && npm install && node check_setup.js [--min] [--shots <dir>]
  *
@@ -252,6 +253,69 @@ const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stu
         await until(async() => (await saved(page)));
         def = await saved(page);
         check('…and kept in the draft', def.setup && def.setup.length === 1 && def.format === 'gns3lab.lab/2');
+
+        // ---- Console steps of IOL (`console`, setup-iol-console).
+        const consoleStep = {id: 'ssh', title: 'SSH на R1', node: 'R1', timeout: 90,
+            console: 'configure terminal\nip domain-name lab.local\ncrypto key generate rsa general-keys modulus 2048\nend'};
+        await page.goto(`${BASE}/editor.ru.setup.html${MIN}`);
+        await block.waitFor();
+        await block.locator('[data-act="setupanswer"]').click();
+        await dialog.locator('[data-prompt-answer]').fill(answer([consoleStep]));
+        check('without setup-iol-console a console step is a problem of the editor',
+            /не вводит команды в консоль IOL/.test(await text(dialog.locator('[data-answer-step]').first())));
+        await page.goto(`${BASE}/editor.ru.setup-console.html${MIN}`);
+        await block.waitFor();
+        await block.locator('[data-act="setupprompt"]').click();
+        const consolePrompt = await dialog.locator('[data-prompt-text]').inputValue();
+        const consoleLab = JSON.parse(consolePrompt.slice(consolePrompt.indexOf('\n{', consolePrompt.indexOf('## Лаба')),
+            consolePrompt.indexOf('## Уже есть')).trim());
+        const consoleNode = name => consoleLab.nodes.find(n => n.name === name) || {};
+        check('[[LAB]] with setup-iol-console: IOL takes "config" or "console", VPCS "config" only',
+            JSON.stringify(consoleNode('R1').step) === '["config","console"]' && consoleNode('PC3').step === 'config'
+            && /"console" — строки, которые система вводит в консоль IOL/.test(consolePrompt),
+        JSON.stringify(consoleNode('R1')));
+        await dialog.locator('[data-prompt-tab="answer"]').first().click();
+        await dialog.locator('[data-prompt-answer]').fill(answer([
+            consoleStep,
+            {id: 'vpcs', title: 'консоль VPCS', node: 'PC3', console: 'show ip'},
+            {id: 'both', title: 'оба поля', node: 'R1', config: 'ip routing', console: 'show clock'},
+            {id: 'help', title: 'справка', node: 'R1', console: 'show ?'},
+            {id: 'reload', title: 'перезагрузка', node: 'R1', console: 'write memory\nreload'},
+            {id: 'long', title: 'длинная строка', node: 'R1', console: 'end\n' + 'x'.repeat(251)},
+        ]));
+        const consoleCards = dialog.locator('[data-answer-step]');
+        const consoleCard = i => text(consoleCards.nth(i));
+        check('a console step is a card with "команды в консоли", its time and its commands, without problems',
+            /команды в консоли/.test(await consoleCard(0)) && /90 с/.test(await consoleCard(0))
+            && /crypto key generate rsa/.test(await consoleCard(0)) && !/не вводит|не для этого/.test(await consoleCard(0)),
+        await consoleCard(0));
+        check('the editor sees: console on VPCS, both fields, "?", reload and a line too long',
+            /поле console не для этого устройства/.test(await consoleCard(1)) && /не оба/.test(await consoleCard(2))
+            && /без «\?»/.test(await consoleCard(3)) && /без reload/.test(await consoleCard(4))
+            && /строка 2 команд в консоли длиннее 250/.test(await consoleCard(5)), await consoleCard(5));
+        await dialog.locator('[data-prompt-answer]').fill(answer([consoleStep]));
+        await dialog.locator('[data-prompt-apply="replace"]').click();
+        await until(async() => (await page.locator('dialog.ed-prompt-dialog').count()) === 0);
+        await block.locator('[data-fold-name="manual"]').click();
+        const fieldsOf = async() => block.locator('[data-step="0"] [data-stfield]').evaluateAll(l => l.map(x => x.dataset.stfield));
+        let consoleFields = await fieldsOf();
+        check('the manual fields of a console step: the kind of the step, the commands and the time',
+            consoleFields.includes('stmode') && consoleFields.includes('console') && consoleFields.includes('timeout')
+            && !consoleFields.includes('config'), consoleFields.join());
+        await block.locator('[data-step="0"] [data-stfield="stmode"]').selectOption('config');
+        consoleFields = await fieldsOf();
+        await page.locator('[data-act="save"]').click();
+        await until(async() => (await saved(page)) && (await saved(page)).setup);
+        def = await saved(page);
+        check('"startup-config lines" moves the commands to config and drops the time',
+            consoleFields.includes('config') && !consoleFields.includes('timeout') && def.setup[0].config === consoleStep.console
+            && !('console' in def.setup[0]) && !('timeout' in def.setup[0]), JSON.stringify(def.setup));
+        await block.locator('[data-step="0"] [data-stfield="stmode"]').selectOption('console');
+        await page.locator('[data-act="save"]').click();
+        await until(async() => (await saved(page)) && (await saved(page)).setup[0].console);
+        def = await saved(page);
+        check('"commands in the console" moves them back', def.setup[0].console === consoleStep.console
+            && !('config' in def.setup[0]), JSON.stringify(def.setup));
 
         // ---- The checks prompt of an activity names the setup of its lab without the code.
         await page.goto(`${BASE}/checksform.ru.own.html${MIN}`);

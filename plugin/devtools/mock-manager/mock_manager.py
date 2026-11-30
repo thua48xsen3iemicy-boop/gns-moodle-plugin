@@ -87,7 +87,8 @@ interface, router, exit, end, Ctrl+Z, Ctrl+U) меняют приглашени�
 - info: features "lab_constructor" и "lab-setup", lab_formats ["gns3lab.lab/1", "gns3lab.lab/2"]; lab/2 принимает
   "segments" (мок их не проверяет и не настраивает) и "setup";
 - шаги проверяются коротко: поля, id (bad_name, duplicate_name), нода есть (unknown_node), шаг по виду ноды — "run" у QEMU,
-  кроме узла с uplink_port, "config" у IOL и VPCS (иначе setup_node_unsupported, чужое поле — unknown_field), timeout 1…120.
+  кроме узла с uplink_port, "config" у IOL и VPCS (иначе setup_node_unsupported, чужое поле — unknown_field), timeout 1…120;
+  у IOL вместо "config" — "console" (feature "setup-iol-console", менеджер 0.49.0) с timeout 1…120.
   Оболочку против семейства гостя, итоговые размеры конфигураций и сумму времени мок не проверяет;
 - следующий запуск лабы с шагом "run" падает в нём: SETUP_FAILED (retryable false) и setup_error у failed-сессии;
   step — шаг с этим id или первый шаг "run":
@@ -244,7 +245,7 @@ LIMITS = {"max_nodes": 30, "max_memory_mb": 32768, "max_cpus": 16, "max_disk_gb"
 LAB_FORMAT = "gns3lab.lab/1"
 LAB_FORMAT_2 = "gns3lab.lab/2"  # segments (not checked by the mock) and the teacher's setup steps (CONTRACTS §2.6)
 SETUP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-SETUP_FIELDS = {"id", "title", "node", "run", "shell", "timeout", "config"}
+SETUP_FIELDS = {"id", "title", "node", "run", "shell", "timeout", "config", "console"}
 # Проверка определения — перенос manager/lab_manager/labdef.py (ветка менеджера claude/determined-brown-lfgnxy):
 # те же правила, коды и пути замечаний, хэш без title, тот же размер CT.
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -481,18 +482,22 @@ def setup_problems(steps, by_name, images, bad):
         if kind is None:
             bad(f"{path}.node", "setup_node_unsupported", node["name"])
             continue
-        other = {"config"} if kind == "run" else {"run", "shell", "timeout"}
+        if kind == "config" and image["kind"] == "iou" and "console" in step:
+            kind = "console"  # Lines typed into the console of IOL, with a time limit
+        other = {"config", "console"} if kind == "run" else {"run", "shell", "config"} if kind == "console" else {
+            "run", "shell", "timeout", "console"}
         for key in sorted(other & set(step)):
             bad(f"{path}.{key}", "unknown_field", f"not for {image['kind']}")
         if not isinstance(step.get(kind), str) or not step[kind].strip():
             bad(f"{path}.{kind}", "required")
-        if kind == "run":
+        if kind in ("run", "console"):
             timeout = step.get("timeout", 60)
             if not is_int(timeout) or not 1 <= timeout <= 120:
                 bad(f"{path}.timeout", "out_of_range", "1..120")
-            if step.get("shell") not in (None, "sh", "routeros"):
+            if kind == "run" and step.get("shell") not in (None, "sh", "routeros"):
                 bad(f"{path}.shell", "shell_mismatch", str(step.get("shell")))
-            out.append({**{k: v for k, v in step.items() if k in SETUP_FIELDS - {"config"}}, "timeout": timeout})
+            fields = SETUP_FIELDS - {"config", "console"} | {kind}
+            out.append({**{k: v for k, v in step.items() if k in fields}, "timeout": timeout})
         else:
             out.append({k: v for k, v in step.items() if k in ("id", "title", "node", "config")})
     return out
@@ -798,7 +803,7 @@ def site_of(request):
 
 async def info(request):
     site_of(request)
-    features = ["consoles", "observer", "images", "lab_definitions", "image_capture", "checks", "check-scripts", "check-script-needs", "forecast", "activity-checks", "purge", "maintenance", "random_ifnames", "extra_disks", "iso", "live-sessions", "console-activity", "lab_constructor", "lab-setup"] + (["resume"] if RESUME else [])
+    features = ["consoles", "observer", "images", "lab_definitions", "image_capture", "checks", "check-scripts", "check-script-needs", "forecast", "activity-checks", "purge", "maintenance", "random_ifnames", "extra_disks", "iso", "live-sessions", "console-activity", "lab_constructor", "lab-setup", "setup-iol-console"] + (["resume"] if RESUME else [])
     return web.json_response({"schema": "gns3lab.info/1", "version": "0.14.0-mock",
                               "session_schemas": ["gns3lab.session/1"], "options": ["max_duration", "mode"],
                               "features": features, "lab_formats": [LAB_FORMAT, LAB_FORMAT_2], "limits": LIMITS})

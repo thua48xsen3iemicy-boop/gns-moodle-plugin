@@ -47,6 +47,7 @@ $labscripts = false;
 $labscriptneeds = false;
 $activitychecks = false;
 $labsetup = false;
+$labsetupconsole = false;
 $imagecapture = false;
 $catalogerror = '';
 if (!manager_client::is_configured()) {
@@ -66,6 +67,8 @@ if (!manager_client::is_configured()) {
         $imagecapture = $client->has_feature('image_capture');
         // The teacher's own setup steps of the lab (docs/lab-setup/README.md §6a).
         $labsetup = $client->supports_lab_setup();
+        // Console steps of IOL nodes (`console`, CONTRACTS §2.6, `setup-iol-console`).
+        $labsetupconsole = $labsetup && $client->has_feature('setup-iol-console');
         if (!$client->has_feature('images')) {
             $catalogerror = get_string('librarynofeature', 'gns3lab');
         }
@@ -144,6 +147,7 @@ $data = [
     'activitychecks' => $activitychecks,
     'checksprompt' => $labscripts && !$activitychecks ? \mod_gns3lab\local\checks_prompt::text(current_language()) : '',
     'labsetup' => $labsetup,
+    'labsetupconsole' => $labsetupconsole,
     'setupprompt' => $labsetup ? \mod_gns3lab\local\setup_prompt::text(current_language()) : '',
     'catalogerror' => $catalogerror,
     'strings' => $strings,

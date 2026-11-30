@@ -95,6 +95,8 @@ export const init = (prefix) => {
   const withNeeds = withScripts && !!D.labscriptneeds;
   /* the manager runs the teacher's own setup steps of a lab (CONTRACTS §2.6 `setup`, `lab-setup`) */
   const withSetup = withSegments && !!D.labsetup;
+  /* a setup step of an IOL node may type commands into its console (CONTRACTS §2.6 `console`, `setup-iol-console`) */
+  const withSetupConsole = withSetup && !!D.labsetupconsole;
 
   const def = D.definition || {};
   const st = {
@@ -1078,6 +1080,7 @@ export const init = (prefix) => {
     }),
     lab: () => ({nodes: st.lab.nodes.map(promptNode), links: promptLinks(), segments: st.lab.segments}),
     editable: withSetup,
+    console: withSetupConsole,
     prompt: D.setupprompt || "",
     validate: async list => (await call("mod_gns3lab_validate_lab", {labid: D.labid,
       definition: definition(undefined, list)})).problems || [],

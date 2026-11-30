@@ -1,4 +1,4 @@
-<!-- gns3lab-setup-format: {"format": "gns3lab.lab/2", "field": "setup", "step_fields": ["config", "id", "node", "run", "shell", "timeout", "title"], "run": ["id", "node", "run", "shell", "timeout", "title"], "config": ["config", "id", "node", "title"], "kinds": {"run": "qemu with a guest agent", "config": ["iou", "vpcs"]}, "shells": ["sh", "routeros"], "limits": {"steps": 30, "title": 120, "run_bytes": 8000, "timeout": 120, "timeout_default": 60, "timeout_total": 600, "ios_config": 65536, "vpcs_script": 4096}} -->
+<!-- gns3lab-setup-format: {"format": "gns3lab.lab/2", "field": "setup", "step_fields": ["config", "console", "id", "node", "run", "shell", "timeout", "title"], "run": ["id", "node", "run", "shell", "timeout", "title"], "config": ["config", "id", "node", "title"], "console": ["console", "id", "node", "timeout", "title"], "kinds": {"run": "qemu with a guest agent", "config": ["iou", "vpcs"], "console": ["iou"]}, "shells": ["sh", "routeros"], "limits": {"steps": 30, "title": 120, "run_bytes": 8000, "timeout": 120, "timeout_default": 60, "timeout_total": 600, "ios_config": 65536, "vpcs_script": 4096, "console": 4000, "console_line": 250}} -->
 <!-- ЧЕРНОВИК. Текст ниже (после этих строк) показывается преподавателю в редакторе лабы (блок «Преднастрой», «Промпт для
      нейросети») и копируется в нейросеть. Текст пишется вместе с владельцем (docs/lab-setup/README.md §6a).
      [[LAB]] — устройства (вид, ОС, оболочка, чем задаётся шаг, подключённые интерфейсы) и сегменты лабы с адресами
@@ -23,8 +23,16 @@
     успевший за "timeout", роняет лабу без понятной причины.
 - У Cisco IOL (коммутаторы и маршрутизаторы) и VPCS:
   - "config" — строки: у IOL — строки startup-config, у VPCS — команды VPCS, по одной в строке. Только печатные символы
-    ASCII (латиница, без кириллицы) и переводы строк. Полей "run", "shell" и "timeout" у них нет. Вся конфигурация
-    устройства с шагами — у IOL до 65536 символов, у VPCS до 4096.
+    ASCII (латиница, без кириллицы) и переводы строк. Полей "run", "shell" и "timeout" у такого шага нет. Вся
+    конфигурация устройства с шагами — у IOL до 65536 символов, у VPCS до 4096.
+- У Cisco IOL, если в "step" устройства (ниже) есть "console", шаг может вместо "config" нести:
+  - "console" — строки, которые система вводит в консоль IOL после загрузки, в привилегированном режиме (приглашение
+    "R1#"), как их набрал бы человек: в режим конфигурации входи сам ("configure terminal" … "end"). Только печатные
+    символы ASCII и переводы строк, до 4000 символов, строка — до 250 символов. Без "?" (IOS показал бы справку) и
+    без "reload". Баннер — одной строкой (banner motd ^текст^);
+  - "timeout" — секунды на весь шаг, 1…120, по умолчанию 60; входит в ту же сумму 600. Генерация ключа RSA
+    2048 бит занимает несколько секунд.
+  У шага ровно одно из "config" и "console".
 
 Шагов — не больше 30. Других полей нет.
 
@@ -36,6 +44,15 @@
   опираться только на устройства выше по списку: их шаги уже выполнены.
 - "config" у IOL — строки startup-config (блоки "interface …", "router …", "ip route …"), а не команды консоли: без
   "enable", "configure terminal", "write memory" и "end". IOS молча пропускает неверные строки — пиши точно.
+- "console" у IOL — для того, чего нет в startup-config или что IOS из него не выполняет: ключ RSA для SSH
+  ("crypto key generate rsa general-keys modulus 2048"), "clear …", "copy …". Всё, что можно записать строками
+  startup-config, пиши в "config": так надёжнее. Система сама сохраняет конфигурацию после всех шагов "console"
+  ("write memory" не пиши), на вопросы IOS отвечает сама: "[confirm]" — Enter, "[yes/no]" — "no" (повторный
+  "crypto key generate rsa" оставит прежние ключи). Строку, которую IOS отверг ("% Invalid input", "% Incomplete
+  command", "% Please define a domain-name first"), система считает ошибкой: лаба останавливается, преподаватель видит
+  шаг, номер строки и ответ IOS. Шаг "console" начинается в привилегированном режиме, даже если предыдущий оставил
+  режим конфигурации. У устройства с шагами "console" не задавай в "config" логин консоли ("login" у "line con 0") и
+  пароль на "enable": система входит в консоль без пароля. Нужны они — задай их в последнем шаге "console" устройства.
 - Адреса сегментов уже настроены (кроме сегментов «Настраивает студент»): не повторяй их, меняй только намеренно,
   если так велит задача.
 - Интернет — только через устройство лабы с "internet": true и только если оно есть. Надёжнее то, что уже есть в образе:
@@ -48,7 +65,10 @@
 - Скрипт работает без терминала и без человека: никаких вопросов и пейджеров — apt-get -y, DEBIAN_FRONTEND=noninteractive.
 - "config" у IOL дописывается к конфигурации, где уже есть hostname (имя устройства) и адреса сегментов: не повторяй их.
 - SSH-сервер на IOL шагом "config" не включить: IOS не выполняет "crypto key generate rsa" из startup-config (ключа
-  нет — SSH выключен), а EEM ("event manager applet") в образе IOL нет. Не предлагай SSH на IOL в "config".
+  нет — SSH выключен), а EEM ("event manager applet") в образе IOL нет. SSH на IOL — шагом "console" (если он есть у
+  устройства): "configure terminal", "ip domain-name …" (без домена ключ не создаётся), "crypto key generate rsa
+  general-keys modulus 2048", "ip ssh version 2", пользователь ("username … secret …"), "line vty 0 4" с "login local" и
+  "transport input ssh", "end". Без "console" SSH на IOL не предлагай.
 - Пока идут шаги, порты IOL лежат: система поднимает связи IOL только после преднастроя. Шаг "run" не достанет по сети
   ни до IOL, ни до устройств за коммутатором или маршрутизатором IOL — не строй шаги, которым это нужно.
 - Сегмент настраивает только адрес интерфейса и маршрут по умолчанию (у маршрутизатора IOL — ещё адрес шлюза). Всё
@@ -87,8 +107,8 @@
   именно и у Linux "network" — чем настроена сеть: "ifupdown", "networkmanager", "netplan" или "networkd" (правила выше);
   null — система неизвестна (скорее всего Linux);
 - "internet": true — выход лабы в интернет (провайдер); его внешнего порта в "interfaces" нет;
-- "step" — чем на нём задаётся шаг: "run" (скрипт, с "shell" для него) или "config"; null — шагов на нём не бывает
-  (у Windows их пока нет);
+- "step" — чем на нём задаётся шаг: "run" (скрипт, с "shell" для него), "config" или список ["config", "console"] (IOL:
+  строки startup-config или команды в консоли); null — шагов на нём не бывает (у Windows их пока нет);
 - "interfaces" — порты, подключённые кабелем или входящие в сегмент:
   - "port" — порт в GNS3, "adapter" — номер сетевой карты устройства, с 0;
   - "peer" — устройство и порт на другом конце кабеля (null — кабеля нет, порт только в сегменте);

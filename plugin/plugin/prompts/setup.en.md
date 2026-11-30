@@ -1,4 +1,4 @@
-<!-- gns3lab-setup-format: {"format": "gns3lab.lab/2", "field": "setup", "step_fields": ["config", "id", "node", "run", "shell", "timeout", "title"], "run": ["id", "node", "run", "shell", "timeout", "title"], "config": ["config", "id", "node", "title"], "kinds": {"run": "qemu with a guest agent", "config": ["iou", "vpcs"]}, "shells": ["sh", "routeros"], "limits": {"steps": 30, "title": 120, "run_bytes": 8000, "timeout": 120, "timeout_default": 60, "timeout_total": 600, "ios_config": 65536, "vpcs_script": 4096}} -->
+<!-- gns3lab-setup-format: {"format": "gns3lab.lab/2", "field": "setup", "step_fields": ["config", "console", "id", "node", "run", "shell", "timeout", "title"], "run": ["id", "node", "run", "shell", "timeout", "title"], "config": ["config", "id", "node", "title"], "console": ["console", "id", "node", "timeout", "title"], "kinds": {"run": "qemu with a guest agent", "config": ["iou", "vpcs"], "console": ["iou"]}, "shells": ["sh", "routeros"], "limits": {"steps": 30, "title": 120, "run_bytes": 8000, "timeout": 120, "timeout_default": 60, "timeout_total": 600, "ios_config": 65536, "vpcs_script": 4096, "console": 4000, "console_line": 250}} -->
 <!-- DRAFT. The text below these lines is shown to a teacher in the lab editor ("Setup" block, "Prompt for a neural
      network") and copied into a neural network. The text is written together with the owner (docs/lab-setup/README.md §6a).
      [[LAB]] — devices (kind, OS, shell, what a step is made of, cabled interfaces) and segments of the lab with
@@ -24,8 +24,16 @@ Answer with one JSON object, no explanations and no Markdown: {"setup": [ ... ]}
     finish in its "timeout" fails the lab with no clear reason.
 - On Cisco IOL (switches and routers) and VPCS:
   - "config" — lines: startup-config lines on IOL, VPCS commands on VPCS, one per line. Printable ASCII and line feeds
-    only. They have no "run", "shell" or "timeout". The whole configuration of a device with its steps — up to 65536
-    characters on IOL, up to 4096 on VPCS.
+    only. Such a step has no "run", "shell" or "timeout". The whole configuration of a device with its steps — up to
+    65536 characters on IOL, up to 4096 on VPCS.
+- On Cisco IOL, when the "step" of the device (below) has "console", a step may carry instead of "config":
+  - "console" — lines the system types into the console of IOL after it booted, in privileged EXEC (the prompt "R1#"),
+    as a person would type them: enter the configuration mode yourself ("configure terminal" … "end"). Printable ASCII
+    and line feeds only, up to 4000 characters, a line up to 250 characters. No "?" (IOS would show its help) and no
+    "reload". A banner on one line (banner motd ^text^);
+  - "timeout" — seconds for the whole step, 1…120, 60 by default; it counts into the same 600. Generating an RSA key of
+    2048 bits takes a few seconds.
+  A step has exactly one of "config" and "console".
 
 At most 30 steps. No other fields.
 
@@ -37,6 +45,16 @@ At most 30 steps. No other fields.
   list. A step may rely only on devices above it: their steps have already run.
 - IOL "config" is startup-config lines ("interface …", "router …", "ip route …" blocks), not console commands: no
   "enable", "configure terminal", "write memory" or "end". IOS silently skips wrong lines — be exact.
+- IOL "console" is for what startup-config does not have or IOS does not run from it: the RSA key of SSH ("crypto key
+  generate rsa general-keys modulus 2048"), "clear …", "copy …". Whatever can be written as startup-config lines goes
+  into "config": that is more reliable. The system saves the configuration itself after all "console" steps (do not
+  write "write memory") and answers the questions of IOS itself: "[confirm]" — Enter, "[yes/no]" — "no" (a repeated
+  "crypto key generate rsa" keeps the keys there). A line IOS rejects ("% Invalid input", "% Incomplete command",
+  "% Please define a domain-name first") is an error to the system: the lab stops, the teacher sees the step, the number
+  of the line and the answer of IOS. A "console" step starts in privileged EXEC even when the step before left the
+  configuration mode open. On a device with "console" steps do not set a console login ("login" under "line con 0") or an
+  "enable" password in "config": the system enters the console without a password. If they are needed, set them in the
+  last "console" step of the device.
 - The addresses of the segments are already set (except segments "configured by the student"): do not repeat them,
   change them only on purpose, when the task says so.
 - The Internet only through the lab's device with "internet": true, and only if there is one. What the image already has is more
@@ -51,7 +69,10 @@ At most 30 steps. No other fields.
 - IOL "config" is added to a configuration that already has the hostname (the device's name) and the addresses of the
   segments: do not repeat them.
 - An SSH server on IOL cannot be enabled by "config": IOS does not run "crypto key generate rsa" from startup-config (no
-  key — SSH stays disabled), and the IOL image has no EEM ("event manager applet"). Do not propose SSH on IOL in "config".
+  key — SSH stays disabled), and the IOL image has no EEM ("event manager applet"). SSH on IOL is a "console" step (when
+  the device has it): "configure terminal", "ip domain-name …" (no key without a domain), "crypto key generate rsa
+  general-keys modulus 2048", "ip ssh version 2", a user ("username … secret …"), "line vty 0 4" with "login local" and
+  "transport input ssh", "end". Without "console" do not propose SSH on IOL.
 - While the steps run, the ports of IOL are down: the system brings the links of IOL up only after the setup. A "run"
   step cannot reach over the network an IOL device or devices behind an IOL switch or router — do not build steps that
   need that.
@@ -94,8 +115,8 @@ The devices of the lab, in the order they are set up. Each with:
   which one exactly, and on Linux "network" — what configures its network: "ifupdown", "networkmanager", "netplan" or
   "networkd" (the rules above); null — the system is unknown (most likely Linux);
 - "internet": true — the lab's way to the Internet (the provider); its external port is not in "interfaces";
-- "step" — what a step on it is made of: "run" (a script, with its "shell") or "config"; null — it takes no steps
-  (Windows takes none yet);
+- "step" — what a step on it is made of: "run" (a script, with its "shell"), "config" or the list ["config", "console"]
+  (IOL: startup-config lines or commands in the console); null — it takes no steps (Windows takes none yet);
 - "interfaces" — the ports that are cabled or belong to a segment:
   - "port" — the port in GNS3, "adapter" — the number of the device's network card, from 0;
   - "peer" — the device and port at the other end of the cable (null — no cable, the port is only in a segment);

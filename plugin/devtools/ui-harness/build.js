@@ -430,7 +430,7 @@ for (const lang of ['ru', 'en']) {
 
 // The setup block of the lab editor (setupform.js, docs/lab-setup.md): editor.<lang>.setup.html is a manager with
 // lab-setup and a lab with a segment, an ISP and one step; editor.<lang>.setup-kept.html is a manager without lab-setup
-// (the steps are read only); editor.<lang>.setup-authoring.html runs the lab through the mock manager, whose authoring
+// (the steps are read only); editor.<lang>.setup-console.html a manager with setup-iol-console (console steps of IOL); editor.<lang>.setup-authoring.html runs the lab through the mock manager, whose authoring
 // page (authoring.<lang>.setup.html) offers "Prompt: fix the step" when a setup step fails.
 const EDITOR_SETUP = {
     ...EDITOR_SEGMENTED,
@@ -446,6 +446,9 @@ for (const lang of ['en', 'ru']) {
         editorPage(lang, EDITOR_SETUP, true, flags), 'live', '', EDITOR_INIT));
     fs.writeFileSync(path.join(dist, `editor.${lang}.setup-kept.html`), shell(lang, '',
         editorPage(lang, EDITOR_SETUP, true), 'live', '', EDITOR_INIT));
+    // A manager with setup-iol-console: a step of an IOL node may type commands into its console.
+    fs.writeFileSync(path.join(dist, `editor.${lang}.setup-console.html`), shell(lang, '',
+        editorPage(lang, EDITOR_SETUP, true, {...flags, labsetupconsole: true}), 'live', '', EDITOR_INIT));
     fs.writeFileSync(path.join(dist, `editor.${lang}.setup-authoring.html`), shell(lang, '',
         editorPage(lang, SETUP_AUTHORING, true, {...flags, imagecapture: true, userid: 42, manageimages: false,
             labname: 'Authoring lab', authoringurl: `authoring.${lang}.setup.html`}), 'live', '', EDITOR_INIT));

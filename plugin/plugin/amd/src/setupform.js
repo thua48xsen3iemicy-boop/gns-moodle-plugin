@@ -31,11 +31,17 @@
 import {answerJSON, open as openWindow} from 'mod_gns3lab/promptwindow';
 import {familyOf, promptLab as labForPrompt, shellOf} from 'mod_gns3lab/labprompt';
 
-/** Limits of the setup (CONTRACTS §2.6): steps, title length, bytes of `run`, timeout of a step and of all of them. */
-export const LIMITS = {steps: 30, title: 120, runBytes: 8000, timeout: 120, timeoutDefault: 60, timeoutTotal: 600};
+/**
+ * Limits of the setup (CONTRACTS §2.6): steps, title length, bytes of `run`, timeout of a step and of all of them,
+ * characters of `console` and of one of its lines.
+ */
+export const LIMITS = {steps: 30, title: 120, runBytes: 8000, timeout: 120, timeoutDefault: 60, timeoutTotal: 600,
+  console: 4000, consoleLine: 250};
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
-const FIELDS = ["id", "title", "node", "run", "shell", "timeout", "config"];
+const FIELDS = ["id", "title", "node", "run", "shell", "timeout", "config", "console"];
 const RUN_ONLY = ["run", "shell", "timeout"];
+/* `reload` and its abbreviations from `rel` (also after `do`): the lab manager refuses them in `console` */
+const RELOAD_RE = /^\s*(?:do\s+)?rel(?:o(?:a(?:d)?)?)?(?:\s|$)/im;
 const SHELLS = ["sh", "powershell", "routeros"];
 const PATH_RE = /^setup\[(\d+)\](?:\.(.+))?$/;
 
@@ -64,14 +70,51 @@ export const stepKind = node => !node ? "" : node.kind === "qemu" ? (node.uplink
 export const familyShell = node => shellOf(node);
 
 /**
+ * Whether a device takes `console` steps: an IOL node, when the lab manager has `setup-iol-console`.
+ *
+ * @param {Object|null} node device {kind}
+ * @param {boolean} on the lab manager types commands into the console of IOL
+ * @return {boolean}
+ */
+export const takesConsole = (node, on) => !!on && !!node && node.kind === "iou";
+
+/**
+ * The problems of the `console` of a step (CONTRACTS §2.6): text, characters, size, help and reload.
+ *
+ * @param {*} text the field
+ * @param {Function} str texts
+ * @return {Array<string>}
+ */
+const consoleProblems = (text, str) => {
+  if (typeof text !== "string" || !text.trim()) {
+    return [str("ed_setup_p_needconsole")];
+  }
+  if (/[^\n\x20-\x7e]/.test(text)) {
+    return [str("ed_setup_p_ascii")];
+  }
+  if (text.length > LIMITS.console) {
+    return [str("ed_setup_p_consolelarge", LIMITS.console)];
+  }
+  const long = text.split("\n").findIndex(line => line.length > LIMITS.consoleLine);
+  if (long >= 0) {
+    return [str("ed_setup_p_consoleline", {line: long + 1, max: LIMITS.consoleLine})];
+  }
+  if (text.includes("?")) {
+    return [str("ed_setup_p_question")];
+  }
+  return RELOAD_RE.test(text) ? [str("ed_setup_p_reload")] : [];
+};
+
+/**
  * The problems of a list of steps the editor sees without the lab manager (docs/lab-setup/README.md §4).
  *
  * @param {Array} list steps
  * @param {Array} nodes devices of the lab [{name, kind, guest, uplink}]
  * @param {Function} str texts
+ * @param {Object} [opts] {console: the lab manager has `setup-iol-console`}
  * @return {{steps: Array<Array<string>>, general: Array<string>}} texts per step and of the whole list
  */
-export const problemsOf = (list, nodes, str) => {
+export const problemsOf = (list, nodes, str, opts = {}) => {
   const byName = new Map(nodes.map(n => [n.name, n]));
   const seen = new Set();
   let total = 0;
@@ -115,6 +158,22 @@ export const problemsOf = (list, nodes, str) => {
       } else if (step.shell !== undefined && step.shell !== familyShell(node)) {
         out.push(str("ed_setup_p_shell", familyShell(node)));
       }
+      if (step.timeout !== undefined && !(Number.isInteger(step.timeout) && step.timeout >= 1
+          && step.timeout <= LIMITS.timeout)) {
+        out.push(str("ed_setup_p_timeout", LIMITS.timeout));
+      }
+      total += Number.isInteger(step.timeout) ? step.timeout : LIMITS.timeoutDefault;
+    } else if (kind === "config" && step.console !== undefined) {
+      if (node.kind !== "iou") {
+        out.push(str("ed_setup_p_field", "console"));
+      } else if (!opts.console) {
+        out.push(str("ed_setup_p_noconsole"));
+      }
+      ["run", "shell"].filter(k => step[k] !== undefined).forEach(k => out.push(str("ed_setup_p_field", k)));
+      if (step.config !== undefined) {
+        out.push(str("ed_setup_p_both"));
+      }
+      out.push(...consoleProblems(step.console, str));
       if (step.timeout !== undefined && !(Number.isInteger(step.timeout) && step.timeout >= 1
           && step.timeout <= LIMITS.timeout)) {
         out.push(str("ed_setup_p_timeout", LIMITS.timeout));
@@ -185,7 +244,9 @@ export const create = o => {
     const ctx = o.lab() || {};
     return JSON.stringify(labForPrompt(ctx, n => {
       const kind = stepKind(n);
-      return kind === "run" ? {step: kind, shell: familyShell(n)} : {step: kind || null};
+      /* an IOL node takes startup-config lines or commands typed into its console */
+      return kind === "run" ? {step: kind, shell: familyShell(n)}
+        : takesConsole(n, o.console) ? {step: ["config", "console"]} : {step: kind || null};
     }), null, 2);
   };
   const promptText = (task, list = steps()) => String(o.prompt).replace("[[LAB]]", () => labJSON())
@@ -201,10 +262,14 @@ export const create = o => {
     if (kind === "run") {
       meta.push(step.shell || familyShell(node), str("ed_setup_seconds", Number.isInteger(step.timeout) ? step.timeout
         : LIMITS.timeoutDefault));
+    } else if (kind === "config" && step.console !== undefined) {
+      meta.push(str("ed_setup_kind_console"), str("ed_setup_seconds", Number.isInteger(step.timeout) ? step.timeout
+        : LIMITS.timeoutDefault));
     } else if (kind === "config") {
       meta.push(str("ed_setup_kind_config"));
     }
-    const code = kind === "config" ? step.config : step.run !== undefined ? step.run : step.config;
+    const code = kind === "config" ? (step.console !== undefined ? step.console : step.config)
+      : step.run !== undefined ? step.run : step.config !== undefined ? step.config : step.console;
     return `<article class="ed-ans-script ed-setup-card${problems.length ? " bad" : ""}" ${attr}="${i}">
       <header><b>${esc(typeof step.title === "string" && step.title.trim() ? step.title : str("ed_setup_untitled"))}</b>
         <code>${esc(typeof step.id === "string" ? step.id : "")}</code></header>
@@ -219,8 +284,8 @@ export const create = o => {
   const windowOf = (extra) => openWindow(Object.assign({
     esc, root: o.root, t: (key, a) => str("ed_setup_prompt" + key, a),
     parse: answerSteps,
-    local: list => problemsOf(list, nodes(), str).steps,
-    general: list => problemsOf(list, nodes(), str).general,
+    local: list => problemsOf(list, nodes(), str, {console: o.console}).steps,
+    general: list => problemsOf(list, nodes(), str, {console: o.console}).general,
     card: (step, i, problems) => card(step, i, problems, "data-answer-step"),
     problemName: code => S["problem_" + code] || code,
   }, extra));
@@ -267,7 +332,8 @@ export const create = o => {
       return false;
     }
     const step = list[at];
-    const code = typeof step.run === "string" ? step.run : typeof step.config === "string" ? step.config : "";
+    const code = typeof step.run === "string" ? step.run : typeof step.config === "string" ? step.config
+      : typeof step.console === "string" ? step.console : "";
     /* the lines before the error line usually tell the cause: the ends of both streams go into the task */
     const output = [["stdout", err.stdout], ["stderr", err.stderr]].filter(([, text]) => text)
       .flatMap(([name, text]) => [name + ":", text.replace(/\n+$/, ""), ""]);
@@ -332,13 +398,23 @@ export const create = o => {
         + takers.map(n => opt(n.name, n.name, step.node)).join("");
       const shellOpts = opt("", str("ed_setup_shell_auto"), step.shell || "")
         + ["sh", "routeros"].map(x => opt(x, x, step.shell)).join("");
+      const timeout = field(str("ed_setup_timeout"), input("timeout", step.timeout, ` inputmode="numeric" placeholder="${
+        LIMITS.timeoutDefault}"`), str("ed_setup_timeout_help"));
+      /* an IOL node: startup-config lines or commands in its console (with `setup-iol-console`, or a step that has them) */
+      const consoleMode = kind === "config" && step.console !== undefined;
+      const modes = kind === "config" && node && node.kind === "iou" && (o.console || consoleMode)
+        ? field(str("ed_setup_mode"), `<select class="form-select form-select-sm" data-stfield="stmode">${
+          opt("config", str("ed_setup_mode_config"), consoleMode ? "console" : "config")}${
+          opt("console", str("ed_setup_mode_console"), consoleMode ? "console" : "config")}</select>`) : "";
       const code = kind === "run"
         ? field(str("ed_setup_run"), area("run", step.run, 5), str("ed_setup_run_help"))
           + field(str("ed_setup_shell"), `<select class="form-select form-select-sm" data-stfield="shell">${shellOpts}</select>`)
-          + field(str("ed_setup_timeout"), input("timeout", step.timeout, ` inputmode="numeric" placeholder="${
-            LIMITS.timeoutDefault}"`), str("ed_setup_timeout_help"))
-        : field(str("ed_setup_config"), area("config", step.config, 5),
-          str(node && node.kind === "vpcs" ? "ed_setup_config_help_vpcs" : "ed_setup_config_help_iou"));
+          + timeout
+        : consoleMode
+          ? modes + field(str("ed_setup_console"), area("console", step.console, 5), str("ed_setup_console_help"))
+            + timeout
+          : modes + field(str("ed_setup_config"), area("config", step.config, 5),
+            str(node && node.kind === "vpcs" ? "ed_setup_config_help_vpcs" : "ed_setup_config_help_iou"));
       return `<fieldset class="ed-script ed-setup-step" data-step="${i}">
         <legend>${esc(step.title || step.id || str("ed_setup_untitled"))}</legend>
         ${field(str("ed_setup_node"), `<select class="form-select form-select-sm" data-stfield="node">${
@@ -367,7 +443,7 @@ export const create = o => {
     if (!editable && !list.length) {
       return "";
     }
-    const own = problemsOf(list, nodes(), str);
+    const own = problemsOf(list, nodes(), str, {console: o.console});
     const theirs = managerProblems();
     const cards = list.map((step, i) => card(step, i, own.steps[i].concat(theirs.get(i) || []), "data-setup-step")).join("");
     const general = own.general.length ? `<ul class="ed-ans-problems" role="alert">${
@@ -443,20 +519,41 @@ export const create = o => {
       } else {
         next.timeout = v;
       }
-    } else if (f === "run" || f === "config") {
+    } else if (f === "run" || f === "config" || f === "console") {
       if (raw.trim() === "") {
         delete next[f];
       } else {
         next[f] = raw.replace(/\r\n?/g, "\n");
       }
+    } else if (f === "stmode") {
+      /* the lines move to the other field; a console step keeps its time limit, a config step has none */
+      const from = raw === "console" ? "config" : "console";
+      const text = typeof next[from] === "string" && next[from].trim() ? next[from] : "!";
+      delete next[from];
+      next[raw === "console" ? "console" : "config"] = text;
+      if (raw !== "console") {
+        delete next.timeout;
+      }
     } else if (f === "node") {
       next.node = raw;
-      const kind = stepKind(byName(raw));
-      if (kind === "config" && next.config === undefined) {
+      const target = byName(raw);
+      const kind = stepKind(target);
+      if (next.console !== undefined && !(kind === "config" && target.kind === "iou")) {
+        /* commands of an IOL console on another kind of device: they become its code */
+        if (kind === "run" && next.run === undefined) {
+          next.run = next.console;
+        } else if (kind === "config" && next.config === undefined) {
+          next.config = next.console;
+        }
+        delete next.console;
+      }
+      if (kind === "config" && next.config === undefined && next.console === undefined) {
         if (next.run !== undefined) {
           next.config = next.run;
         }
         RUN_ONLY.forEach(k => delete next[k]);
+      } else if (kind === "config" && next.console !== undefined) {
+        ["run", "shell"].forEach(k => delete next[k]);
       } else if (kind === "run" && next.run === undefined && next.config !== undefined) {
         next.run = next.config;
         delete next.config;
