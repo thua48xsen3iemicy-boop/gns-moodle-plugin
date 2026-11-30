@@ -50,13 +50,21 @@ At most 30 steps. No other fields.
   DEBIAN_FRONTEND=noninteractive.
 - IOL "config" is added to a configuration that already has the hostname (the device's name) and the addresses of the
   segments: do not repeat them.
+- An SSH server on IOL cannot be enabled by "config": IOS does not run "crypto key generate rsa" from startup-config (no
+  key — SSH stays disabled), and the IOL image has no EEM ("event manager applet"). Do not propose SSH on IOL in "config".
+- While the steps run, the ports of IOL are down: the system brings the links of IOL up only after the setup. A "run"
+  step cannot reach over the network an IOL device or devices behind an IOL switch or router — do not build steps that
+  need that.
 - A segment sets only the address of an interface and the default route (on an IOL router also the gateway address).
   Everything else is done by steps: DNS, NAT and masquerade, DHCP, static routes, the device name, the gateway address on
   a MikroTik or Linux router.
 - Configure the network of Linux with the device's own mechanism ("network" in "os", below) and only with it — no checks
   for "what if it is another one". Write to the files of the mechanism, not only with the ip command: the configuration
   must survive a reboot.
-  - "ifupdown" — /etc/network/interfaces and interfaces.d/; apply: ifdown, then ifup of the interface. DNS —
+  - "ifupdown" — /etc/network/interfaces and interfaces.d/. To change the stanza of an interface, first, before editing
+    the files, bring it down with the old one: ifdown --force IF, and stop its DHCP client: dhcpcd -x IF (ignore the
+    errors of both — || true); otherwise the client of the old "inet dhcp" keeps running and a 169.254.x.x address stays
+    on the interface. Then edit, ifup IF. DNS —
     /etc/resolv.conf (if it links into /run/systemd/resolve — a file in /etc/systemd/resolved.conf.d/ and a restart of
     systemd-resolved);
   - "networkmanager" — nmcli: the profile of the interface (nmcli -t -f NAME,DEVICE connection show), nmcli connection

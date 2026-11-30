@@ -47,12 +47,18 @@
   латиницей — :error "ether2 not found".
 - Скрипт работает без терминала и без человека: никаких вопросов и пейджеров — apt-get -y, DEBIAN_FRONTEND=noninteractive.
 - "config" у IOL дописывается к конфигурации, где уже есть hostname (имя устройства) и адреса сегментов: не повторяй их.
+- SSH-сервер на IOL шагом "config" не включить: IOS не выполняет "crypto key generate rsa" из startup-config (ключа
+  нет — SSH выключен), а EEM ("event manager applet") в образе IOL нет. Не предлагай SSH на IOL в "config".
+- Пока идут шаги, порты IOL лежат: система поднимает связи IOL только после преднастроя. Шаг "run" не достанет по сети
+  ни до IOL, ни до устройств за коммутатором или маршрутизатором IOL — не строй шаги, которым это нужно.
 - Сегмент настраивает только адрес интерфейса и маршрут по умолчанию (у маршрутизатора IOL — ещё адрес шлюза). Всё
   остальное — шагами: DNS, NAT и маскарад, DHCP, статические маршруты, имя устройства, адрес шлюза на маршрутизаторе
   MikroTik или Linux.
 - Сеть Linux настраивай механизмом устройства ("network" в "os", ниже) и только им — без проверок «а вдруг другой». Пиши
   в файлы механизма, а не только командой ip: настройка должна пережить перезагрузку.
-  - "ifupdown" — /etc/network/interfaces и interfaces.d/; применить: ifdown, затем ifup интерфейса. DNS —
+  - "ifupdown" — /etc/network/interfaces и interfaces.d/. Меняешь стансу интерфейса — сначала, до правки файлов, опусти
+    его по старой: ifdown --force IF, и останови его DHCP-клиент: dhcpcd -x IF (ошибки обоих глуши — || true); иначе
+    клиент прежней "inet dhcp" работает дальше и на интерфейсе остаётся адрес 169.254.x.x. Затем правка, ifup IF. DNS —
     /etc/resolv.conf (если это ссылка в /run/systemd/resolve — файл в /etc/systemd/resolved.conf.d/ и перезапуск
     systemd-resolved);
   - "networkmanager" — nmcli: профиль интерфейса (nmcli -t -f NAME,DEVICE connection show), nmcli connection modify …
