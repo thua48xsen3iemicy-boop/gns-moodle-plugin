@@ -225,6 +225,24 @@ final class lab_library_test extends \advanced_testcase {
         $this->assertSame(1, (int) $labs[0]->published->version);
     }
 
+    public function test_user_lab_ids_are_created_or_edited_labs(): void {
+        $author = $this->getDataGenerator()->create_user();
+        $coauthor = $this->getDataGenerator()->create_user();
+        $stranger = $this->getDataGenerator()->create_user();
+
+        $this->setUser($author);
+        [$ospf] = $this->lab('OSPF');
+        [$vlan, $def] = $this->lab('VLAN');
+        // The co-author saves a draft of the VLAN lab: the library shows it among their own labs too.
+        $this->setUser($coauthor);
+        lab_library::save_draft($vlan, $def);
+
+        $this->assertEqualsCanonicalizing([$ospf, $vlan], array_keys(lab_library::user_lab_ids((int) $author->id)));
+        $this->assertSame([$vlan], array_keys(lab_library::user_lab_ids((int) $coauthor->id)));
+        $this->assertSame([], lab_library::user_lab_ids((int) $stranger->id));
+        $this->assertSame([], lab_library::user_lab_ids(0));
+    }
+
     public function test_activity_menu_groups_latest_versions_by_date(): void {
         global $DB;
         $teacher = $this->getDataGenerator()->create_user(['firstname' => 'Tom', 'lastname' => 'Teacher']);

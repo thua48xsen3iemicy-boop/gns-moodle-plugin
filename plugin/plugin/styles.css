@@ -6215,3 +6215,8 @@ from{transform:translateY(40%);opacity:.3}
 .gns3lab-course .theme-toggle[data-mode="dark"] .ti-dark {
     display: block;
 }
+
+/* Site lab library: labs of other authors are folded under a summary (library.php, 0.58.0). */
+.gns3lab-library-others > summary {
+    cursor: pointer;
+}

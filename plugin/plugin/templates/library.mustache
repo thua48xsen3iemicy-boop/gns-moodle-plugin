@@ -16,12 +16,16 @@
 {{!
     @template mod_gns3lab/library
 
-    Site lab library: list of labs with tags, versions and usage.
+    Site lab library: the teacher's own labs, then labs of other authors folded under a summary.
 
     Context variables required for this template:
-    * labs - labs: name, tags [{name, url}], published (version or 0), hasdraft, usage, modified,
-      editorurl, editurl, deleteurl (missing when activities use the lab)
     * haslabs - there are labs to show
+    * mine - own labs for mod_gns3lab/library_table: labs, showauthor
+    * hasmine - the teacher has labs of their own here
+    * others - labs of other authors for mod_gns3lab/library_table: labs, showauthor
+    * hasothers - there are labs of other authors here
+    * otherscount - number of labs of other authors
+    * othersopen - show labs of other authors unfolded (a tag filter is on)
     * tag - tag filter, empty for all labs
     * clearurl - URL without the tag filter
     * newurl - URL to create a lab
@@ -29,9 +33,17 @@
 
     Example context (json):
     {
-        "labs": [{"name": "OSPF, three areas", "tags": [{"name": "ospf", "url": "#"}], "published": 2,
-                  "hasdraft": true, "usage": 3, "modified": "17/10/26, 12:00", "editorurl": "#", "editurl": "#"}],
         "haslabs": true,
+        "mine": {"labs": [{"name": "OSPF, three areas", "tags": [{"name": "ospf", "url": "#"}], "published": 2,
+                  "hasdraft": true, "usage": 3, "modified": "17/10/26, 12:00", "editorurl": "#", "editurl": "#"}],
+                 "showauthor": false},
+        "hasmine": true,
+        "others": {"labs": [{"name": "VLAN basics", "tags": [], "author": "Anna Petrova", "published": 1,
+                  "hasdraft": false, "usage": 0, "modified": "16/10/26, 09:30", "editorurl": "#", "editurl": "#",
+                  "deleteurl": "#"}], "showauthor": true},
+        "hasothers": true,
+        "otherscount": 1,
+        "othersopen": false,
         "tag": "",
         "clearurl": "#",
         "newurl": "#",
@@ -50,40 +62,19 @@
 <p>{{#str}}libraryfilter, mod_gns3lab, {{tag}}{{/str}} <a href="{{clearurl}}">{{#str}}libraryfilterclear, mod_gns3lab{{/str}}</a></p>
 {{/tag}}
 {{#haslabs}}
-<div class="table-responsive">
-<table class="table table-striped generaltable gns3lab-library">
-    <thead>
-        <tr>
-            <th scope="col">{{#str}}labname, mod_gns3lab{{/str}}</th>
-            <th scope="col">{{#str}}tags{{/str}}</th>
-            <th scope="col">{{#str}}labversion, mod_gns3lab{{/str}}</th>
-            <th scope="col">{{#str}}labusage, mod_gns3lab{{/str}}</th>
-            <th scope="col">{{#str}}lastmodified{{/str}}</th>
-            <th scope="col"><span class="visually-hidden">{{#str}}actions{{/str}}</span></th>
-        </tr>
-    </thead>
-    <tbody>
-        {{#labs}}
-        <tr>
-            <td><a href="{{editorurl}}">{{name}}</a></td>
-            <td>{{#tags}}<a class="badge bg-secondary text-decoration-none me-1" href="{{url}}">{{name}}</a>{{/tags}}</td>
-            <td>
-                {{#published}}{{#str}}labversionshort, mod_gns3lab, {{published}}{{/str}}{{/published}}
-                {{^published}}<span class="badge bg-warning text-dark">{{#str}}labnotpublished, mod_gns3lab{{/str}}</span>{{/published}}
-                {{#hasdraft}}<span class="badge bg-info text-dark">{{#str}}labhasdraft, mod_gns3lab{{/str}}</span>{{/hasdraft}}
-            </td>
-            <td>{{usage}}</td>
-            <td>{{modified}}</td>
-            <td class="text-nowrap">
-                <a class="btn btn-sm btn-secondary" href="{{editorurl}}">{{#str}}labeditor, mod_gns3lab{{/str}}</a>
-                <a class="btn btn-sm btn-secondary" href="{{editurl}}">{{#str}}labproperties, mod_gns3lab{{/str}}</a>
-                {{#deleteurl}}<a class="btn btn-sm btn-outline-danger" href="{{deleteurl}}">{{#str}}delete{{/str}}</a>{{/deleteurl}}
-            </td>
-        </tr>
-        {{/labs}}
-    </tbody>
-</table>
-</div>
+<h3 class="h4">{{#str}}librarymine, mod_gns3lab{{/str}}</h3>
+{{#hasmine}}
+{{#mine}}{{> mod_gns3lab/library_table }}{{/mine}}
+{{/hasmine}}
+{{^hasmine}}
+<p class="text-muted">{{#str}}librarynomine, mod_gns3lab{{/str}}</p>
+{{/hasmine}}
+{{#hasothers}}
+<details class="gns3lab-library-others mt-4"{{#othersopen}} open{{/othersopen}}>
+    <summary class="h4">{{#str}}libraryothers, mod_gns3lab, {{otherscount}}{{/str}}</summary>
+    {{#others}}{{> mod_gns3lab/library_table }}{{/others}}
+</details>
+{{/hasothers}}
 {{/haslabs}}
 {{^haslabs}}
 <p>{{#str}}librarynolabs, mod_gns3lab{{/str}}</p>
