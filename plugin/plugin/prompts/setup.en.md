@@ -43,8 +43,9 @@ At most 30 steps. No other fields.
   reliable: do not install packages you can do without.
 - A script that exits with a non-zero code stops the lab: the student does not get it. Do not hide errors that matter,
   and do not fail on ones that do not. The teacher sees the exit code and the last non-empty line of the step's stderr
-  (up to 100 characters): before "exit 1" write the reason to stderr — echo "no nginx package" >&2. On RouterOS no reason
-  is seen, only that the step failed (:error).
+  (up to 100 characters): before "exit 1" write the reason to stderr — echo "no nginx package" >&2. On RouterOS the teacher
+  sees the error text of RouterOS (e.g. "input does not match any value of interface"); write your own :error as a clear
+  text in ASCII — :error "ether2 not found".
 - A script runs with no terminal and nobody to answer: no questions and no pagers — apt-get -y,
   DEBIAN_FRONTEND=noninteractive.
 - IOL "config" is added to a configuration that already has the hostname (the device's name) and the addresses of the

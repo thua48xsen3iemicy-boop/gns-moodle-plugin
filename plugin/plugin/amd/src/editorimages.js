@@ -73,7 +73,7 @@ export const init = (root, data, host) => {
         start.disabled = working || !!live;
         stop.disabled = working || !live;
         capture.disabled = working || result.capture?.state === 'running' || !session || session.sessionid === completedSession
-            || !['running', 'stopped'].includes(session.status) || !candidates.length;
+            || !['running', 'stopped'].includes(session.status) || !candidates.length || !!session.setuperror;
         resume.hidden = !pendingDefinition;
         clearTimeout(poll);
         if (live) {

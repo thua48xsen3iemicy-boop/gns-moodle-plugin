@@ -202,12 +202,27 @@ def test_qemu_steps_follow_the_segments_in_order():
 def test_routeros_steps_are_wrapped_for_routeros():
     definition = check(lab_with([step(node="MT1", run="/ip service disable telnet")]), ALL_IMAGES, ALL).definition
     command = nodes_of(definition)["MT1"]["provisioning"][-1]["command"]
-    assert command == (':do {\n/ip service disable telnet\n} on-error={:error "gns3lab-setup s exit 1"}\n')
+    assert command == (':onerror gns3labError in={\n/ip service disable telnet\n} '
+                       'do={:error "gns3lab-setup s exit 1: $gns3labError"}\n')
+
+
+def test_a_routeros_failure_carries_the_error_of_routeros():
+    # The slot copies the last line of the RouterOS output into stderr: the text of `:error` in the wrapper.
+    definition = check(lab_with([step(id="r", node="MT1", run="/ip address add address=192.0.2.1/24 interface=ether99")]),
+                       ALL_IMAGES, ALL).definition
+    text = ("Mandatory provisioning command failed (exit -1) on node MT1: "
+            "gns3lab-setup r exit 1: input does not match any value of interface")
+    assert labsetup.failure(text, definition) == {
+        "step": "r", "node": "MT1", "exit_code": 1, "message": "input does not match any value of interface"}
+    # The wrapper does not cut the text of RouterOS: the manager does, as the sh wrapper does with its line.
+    long = labsetup.failure("on node MT1: gns3lab-setup r exit 1: " + "x" * 150 + "  ", definition)
+    assert long["message"] == "x" * labsetup.MESSAGE_CHARS
 
 
 def test_the_longest_step_fits_the_slot():
     longest = step(id="a" * 32, run="x" * 8000)
     assert len(labsetup.wrap(longest, "sh")) <= labsetup.MAX_COMMAND
+    assert len(labsetup.wrap(longest, "routeros")) <= labsetup.MAX_COMMAND
     assert len(labsetup.wrap(longest, "routeros")) <= labsetup.MAX_COMMAND
     definition = check(lab_with([longest]), ALL_IMAGES, ALL).definition
     slot_models().DeployTicket.model_validate(ticket(definition))
@@ -290,6 +305,25 @@ def test_the_sh_wrapper_keeps_the_exit_code_and_ends_stderr_with_the_marker(sh):
     assert quiet.returncode == 1 and quiet.stderr.splitlines()[-1] == "gns3lab-setup q exit 1: "
 
 
+def test_the_output_of_a_failed_step_is_plain_text_without_the_marker():
+    definition = check(lab_with(STEPS), ALL_IMAGES, ALL).definition
+    text = "Mandatory provisioning command failed (exit 100) on node PC1: gns3lab-setup web exit 100: E: no nginx"
+    output = {"stdout": "\x1b[33mReading package lists...\x1b[0m\r\nGet:1 10%\rGet:1 100%\n\x07Done\x00\n",
+              "stderr": "E: Unable to locate package nginx\nE: no nginx\n\ngns3lab-setup web exit 100: E: no nginx"}
+    assert labsetup.failure(text, definition, output)["output"] == {
+        "stdout": "Reading package lists...\nGet:1 10%\nGet:1 100%\nDone\n",
+        "stderr": "E: Unable to locate package nginx\nE: no nginx\n"}
+    # RouterOS writes its `:error` to the output: the slot copies that last line into stderr
+    routeros = labsetup.output_of({"stdout": "R1\ngns3lab-setup web exit 1: no such item\n",
+                                   "stderr": "gns3lab-setup web exit 1: no such item"})
+    assert routeros == {"stdout": "R1\n", "stderr": ""}
+    # Nothing but the marker, nothing at all, a slot older than 0.32.0 or a broken field: no output
+    for output in ({"stdout": "", "stderr": "\ngns3lab-setup web exit 1: x"}, {}, None, "text", {"stdout": 5}):
+        assert "output" not in labsetup.failure(text, definition, output)
+    long = labsetup.output_of({"stdout": "x" * 5000 + "end", "stderr": None})
+    assert long == {"stdout": "x" * (labsetup.OUTPUT_CHARS - 3) + "end", "stderr": ""}
+
+
 def test_failure_needs_a_step_of_this_lab():
     definition = check(lab_with(STEPS), ALL_IMAGES, ALL).definition
     assert labsetup.failure("...: gns3lab-setup nope exit 3: x", definition) is None
@@ -322,7 +356,9 @@ async def test_a_failed_step_fails_the_session_with_setup_failed(tmp_path, dsn):
     async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
         env.slots[201].fail_next = {"code": "RuntimeError", "message": (
             "Mandatory provisioning command failed (exit 100) on node PC1: "
-            "gns3lab-setup web exit 100: E: Unable to locate package nginx")}
+            "gns3lab-setup web exit 100: E: Unable to locate package nginx"), "output": {
+            "stdout": "Reading package lists...\n",
+            "stderr": "E: Unable to locate package nginx\n\ngns3lab-setup web exit 100: E: Unable to locate package nginx"}}
         r = await start_def(env, lab=SESSION_LAB)
         assert r.status_code == 201, r.text
         sid = r.json()["session_id"]
@@ -331,9 +367,85 @@ async def test_a_failed_step_fails_the_session_with_setup_failed(tmp_path, dsn):
         assert s["status"] == "failed"
         assert s["error"] == {"code": "SETUP_FAILED", "retryable": False}
         assert s["setup_error"] == {"step": "web", "node": "PC1", "exit_code": 100,
-                                    "message": "E: Unable to locate package nginx"}
+                                    "message": "E: Unable to locate package nginx",
+                                    "output": {"stdout": "Reading package lists...\n",
+                                               "stderr": "E: Unable to locate package nginx\n"}}
         assert "Сообщите преподавателю" in s["status_message"] and "nginx" not in s["status_message"]
         assert (await env.services.store.slot(201))["state"] == "free"  # The lab's fault, not the slot's
+
+
+FAILED_STEP = {"code": "RuntimeError", "message": (
+    "Mandatory provisioning command failed (exit 100) on node PC1: gns3lab-setup web exit 100: E: no nginx"),
+    "output": {"stdout": "Reading package lists...\n", "stderr": "E: no nginx\n\ngns3lab-setup web exit 100: E: no nginx"}}
+WEB_ERROR = {"step": "web", "node": "PC1", "exit_code": 100, "message": "E: no nginx",
+             "output": {"stdout": "Reading package lists...\n", "stderr": "E: no nginx\n"}}
+
+
+async def start_authoring(env, library=12):
+    return await env.client.post("/api/v1/sessions", json={
+        "user_id": 42, "library_lab_id": library, "options": {"mode": "authoring"}, "lab": SESSION_LAB})
+
+
+async def test_an_authoring_run_with_a_failed_step_stays_up_for_its_author(tmp_path, dsn):
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
+        env.slots[201].fail_next = dict(FAILED_STEP)
+        r = await start_authoring(env)
+        assert r.status_code == 201, r.text
+        sid = r.json()["session_id"]
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        # Running with its consoles, the step and its output known, for SETUP_DEBUG_MINUTES (20 by default)
+        assert s["status"] == "running" and s["stage"] == "setup_debug" and s["error"] is None
+        assert s["setup_error"] == WEB_ERROR and s["features"] == ["consoles"] and s["topology"]
+        assert "отладки" in s["status_message"]
+        row = await env.services.store.session(sid)
+        assert 19 * 60 < (row["expires_at"] - row["started_at"]).total_seconds() <= 20 * 60
+        assert (await env.services.store.slot(201))["state"] == "busy"
+        # Not what the definition describes: no images, no checks, and the project is built anew next time
+        assert s["capture_nodes"] == []
+        r = await env.client.post(f"/api/v1/sessions/{sid}/capture", json={"nodes": [{"name": "PC1", "title": "x"}]})
+        assert r.status_code == 409 and r.json()["error"] == "setup_failed"
+        r = await env.client.post(f"/api/v1/sessions/{sid}/checks", json={"requested_by_user_id": 42})
+        assert r.status_code == 409 and r.json()["error"] == "setup_failed"
+        assert not (await env.services.store.workspace(row["workspace_id"]))["deployed"]
+        # The author stops it: it ends as any failed setup, the slot is free
+        assert (await env.client.post(f"/api/v1/sessions/{sid}/stop")).status_code in (200, 202)
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "failed" and s["error"] == {"code": "SETUP_FAILED", "retryable": False}
+        assert s["setup_error"] == WEB_ERROR
+        assert (await env.services.store.slot(201))["state"] == "free"
+        # The next run builds a fresh project: the slot refuses to continue one whose provisioning did not finish
+        again = await start_authoring(env)
+        assert (await env.services.store.session(again.json()["session_id"]))["project_id"] != row["project_id"]
+
+
+async def test_a_debug_run_stops_at_its_time(tmp_path, dsn):
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
+        env.slots[201].fail_next = dict(FAILED_STEP)
+        sid = (await start_authoring(env)).json()["session_id"]
+        await env.run()
+        assert (await env.services.store.session(sid))["stage"] == "setup_debug"
+        async with env.services.pool.connection() as conn, conn.transaction():
+            await conn.execute("UPDATE sessions SET expires_at = now() - interval '1 second' WHERE id = %s", (sid,))
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "failed" and s["error"]["code"] == "SETUP_FAILED" and s["setup_error"] == WEB_ERROR
+
+
+async def test_without_debug_minutes_or_for_a_student_a_failed_step_stops_at_once(tmp_path, dsn):
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES, setup_debug_minutes=0) as env:
+        env.slots[201].fail_next = dict(FAILED_STEP)
+        sid = (await start_authoring(env)).json()["session_id"]
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "failed" and s["error"]["code"] == "SETUP_FAILED" and s["setup_error"] == WEB_ERROR
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
+        env.slots[201].fail_next = dict(FAILED_STEP)
+        sid = (await start_def(env, lab=SESSION_LAB)).json()["session_id"]
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "failed" and s["error"]["code"] == "SETUP_FAILED"
 
 
 async def test_a_failure_without_the_marker_stays_a_slot_failure(tmp_path, dsn):

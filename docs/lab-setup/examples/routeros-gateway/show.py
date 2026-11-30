@@ -19,7 +19,7 @@ EOFS = "GHIJKLMNOPQRSTUVWXYZ"
 SH_WRAPPER = ('e=$(mktemp)\nsh -c "$(cat<<\\{eof}\n{run}\n{eof}\n)" 2>$e\n'
               'c=$?;cat $e>&2;[ $c = 0 ]||printf \'\\n%s\\n\' "' + MARKER + ' {id} exit $c: '
               '$(grep . $e|tail -1|cut -c-100)">&2;rm -f $e;exit $c')
-ROUTEROS_WRAPPER = ':do {{\n{run}\n}} on-error={{:error "' + MARKER + ' {id} exit 1"}}\n'
+ROUTEROS_WRAPPER = ':onerror gns3labError in={{\n{run}\n}} do={{:error "' + MARKER + ' {id} exit 1: $gns3labError"}}\n'
 
 
 def load(name):

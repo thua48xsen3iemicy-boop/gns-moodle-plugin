@@ -360,15 +360,17 @@ class LabPage {
         if (!button) {
             return;
         }
-        const err = this.data.authoring && this.data.labsetup && session && session.status === 'failed'
-            ? session.setuperror : null;
+        // Failed, or kept running for debugging (stage setup_debug): the author fixes the step either way.
+        const err = this.data.authoring && this.data.labsetup && session && ['failed', 'running'].includes(session.status)
+            ? session.setuperror || null : null;
         button.hidden = !err;
         if (!err) {
             return;
         }
         button.onclick = () => {
             const data = {type: 'gns3lab-setup-fix', labid: this.data.authoring, error: {
-                step: err.step, node: err.node, exitcode: err.exitcode, message: err.message}};
+                step: err.step, node: err.node, exitcode: err.exitcode, message: err.message,
+                stdout: err.stdout || '', stderr: err.stderr || ''}};
             let answered = false;
             let channel = null;
             const ack = e => {

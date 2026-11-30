@@ -15,6 +15,7 @@ instead of the GNS3 telnet port; frames, window size and history work the same, 
 import asyncio
 import json
 import os
+import re
 from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -51,6 +52,19 @@ def history_limit():
 # middle of an escape sequence or a UTF-8 character would print garbage.
 LINE_SEARCH = 4096
 
+# Questions a program asks the terminal: device attributes and status (CSI c, CSI n: "where is the cursor"), window
+# reports (CSI t), modes (CSI $p), settings (DCS $q) and colours (OSC with "?"). A terminal answers them as typed input.
+# Replayed from the history they are asked again, long after the program stopped waiting: systemd 257 (Debian 13) measures
+# a serial console when serial-getty starts, and the answers landed at the login prompt as "^[[5;1R^[[15;91R".
+# They draw nothing, so the replay goes without them.
+TERMINAL_QUERY = re.compile(
+    rb"\x1b\[[?>=]?[0-9;]*[cn]"
+    rb"|\x1b\[[0-9;]*t"
+    rb"|\x1b\[\??[0-9;]*\$p"
+    rb"|\x1bP\$q[^\x1b]*\x1b\\"
+    rb"|\x1b\][0-9;]*\?(?:\x07|\x1b\\)"
+)
+
 
 class _NodeHistory:
     __slots__ = ("pid", "data", "writers")
@@ -72,14 +86,15 @@ class ConsoleHistory:
         self.nodes = {}
 
     def opened(self, pid, node_id, console):
-        """Registers a console and returns the history to replay to it (taken before it records anything)."""
+        """Registers a console and returns the history to replay to it (taken before it records anything), without
+        the questions to the terminal (TERMINAL_QUERY): answered now, they would reach the guest as typed input."""
         for other in [n for n, e in self.nodes.items() if e.pid != pid]:
             del self.nodes[other]  # another lab runs in the slot now
         entry = self.nodes.get(node_id)
         if entry is None:
             entry = self.nodes[node_id] = _NodeHistory(pid)
         entry.writers.append(console)
-        return bytes(entry.data)
+        return TERMINAL_QUERY.sub(b"", bytes(entry.data))
 
     def record(self, node_id, console, data):
         entry = self.nodes.get(node_id)

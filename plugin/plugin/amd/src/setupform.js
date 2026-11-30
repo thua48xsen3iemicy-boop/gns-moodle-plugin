@@ -256,7 +256,8 @@ export const create = o => {
   /**
    * The window that fixes one step: the task names the step, its code and the error, the answer replaces that step only.
    *
-   * @param {{step: string, node: string, exitcode: number, message: string}} err setup_error of an authoring run
+   * @param {{step: string, node: string, exitcode: number, message: string, stdout: string, stderr: string}} err
+   *   setup_error of an authoring run, with the ends of the output of the step (empty from an older manager)
    * @return {boolean} false when the lab has no such step
    */
   const fix = err => {
@@ -267,8 +268,12 @@ export const create = o => {
     }
     const step = list[at];
     const code = typeof step.run === "string" ? step.run : typeof step.config === "string" ? step.config : "";
+    /* the lines before the error line usually tell the cause: the ends of both streams go into the task */
+    const output = [["stdout", err.stdout], ["stderr", err.stderr]].filter(([, text]) => text)
+      .flatMap(([name, text]) => [name + ":", text.replace(/\n+$/, ""), ""]);
     const fixMemo = {answer: "", task: [str("ed_setup_fix_task", {step: err.step, node: err.node || step.node || "",
-      code: err.exitcode, message: err.message || str("ed_setup_fix_nomessage")}), "", str("ed_setup_fix_code"), code, "",
+      code: err.exitcode, message: err.message || str("ed_setup_fix_nomessage")}), "",
+    ...(output.length ? [str("ed_setup_fix_output"), ...output] : []), str("ed_setup_fix_code"), code, "",
     str("ed_setup_fix_ask")].join("\n")};
     const chosen = answer => Math.max(0, answer.findIndex(x => x.id === err.step));
     windowOf({

@@ -48,7 +48,7 @@ export const STRING_KEYS = [
     'status_failed', 'timeleft', 'startlab', 'startagain', 'stoplab', 'managernotconfigured', 'labnotready',
     'failedretry', 'failedadmin', 'stopconfirmtitle', 'stopconfirm', 'stopconfirmkept', 'conflictlink',
     'maintenanceannounced', 'maintenanceactive', 'maintenancenote', 'slotvmid', 'failed_setup', 'setupfailed_detail',
-    'setupfailed_nomessage',
+    'setupfailed_nomessage', 'setupdebug_detail', 'setupdebug_nomessage', 'setupoutput', 'setupoutput_title', 'setupoutput_note', 'setupoutput_close',
     ...STAGES.map(stage => 'stage_' + stage),
 ];
 
@@ -97,6 +97,11 @@ export class Session {
         this.messageEl = region('message');
         this.maintenanceEl = region('maintenance');
         this.setupEl = region('setuperror');
+        this.setupOutBtn = region('setupoutput');
+        this.setupOutDialog = null;
+        if (this.setupOutBtn) {
+            this.setupOutBtn.addEventListener('click', () => this.showSetupOutput());
+        }
         this.startBtn.addEventListener('click', () => this.act('mod_gns3lab_start_session'));
         this.stopBtn.addEventListener('click', () => this.stop());
         setInterval(() => this.renderTime(), 1000);
@@ -240,7 +245,8 @@ export class Session {
 
         const live = session && !['stopped', 'failed'].includes(status);
         this.renderSlot(live ? session.slotvmid : 0);
-        this.renderSetupError(status === 'failed' ? session.setuperror : null);
+        // A failed setup step: of a failed lab, or of an authoring run kept running for debugging (stage setup_debug).
+        this.renderSetupError(['failed', 'running'].includes(status) ? session.setuperror || null : null, status === 'running');
         const retry = status === 'failed' && session.errorretryable;
         this.startBtn.textContent = retry ? this.strings.startagain : this.strings.startlab;
         this.startBtn.hidden = !state.canuse || !!live;
@@ -255,17 +261,97 @@ export class Session {
      * Which setup step of the lab failed (manager CONTRACTS §2.3 `setup_error`). The server sends it only to the author of
      * the lab and to an observer; the student sees the general text of SETUP_FAILED. The line is the guest's: text only.
      *
-     * @param {object|null} err {step, node, exitcode, message} or null
+     * @param {object|null} err {step, node, exitcode, message, stdout, stderr} or null
+     * @param {boolean} debug the lab runs on for debugging (manager CONTRACTS §2.8, stage setup_debug)
      */
-    renderSetupError(err) {
+    renderSetupError(err, debug = false) {
         if (!this.setupEl) {
             return;
         }
-        const text = !err ? '' : (err.message ? this.strings.setupfailed_detail : this.strings.setupfailed_nomessage)
-            .replace(/\{\$a->(\w+)\}/g, (m, k) => String({step: err.step, node: err.node, code: err.exitcode,
-                message: err.message}[k] ?? ''));
+        const key = (debug ? 'setupdebug' : 'setupfailed') + (err && err.message ? '_detail' : '_nomessage');
+        const text = !err ? '' : this.setupText(key, err);
+        this.setupEl.classList.toggle('debug', !!(err && debug));
         this.setupEl.textContent = text;
         this.setupEl.hidden = !text;
+        this.setupError = err || null;
+        if (this.setupOutBtn) {
+            this.setupOutBtn.hidden = !(err && (err.stdout || err.stderr));
+        }
+        if (!this.setupOutBtn || this.setupOutBtn.hidden) {
+            this.closeSetupOutput();
+        }
+    }
+
+    /**
+     * A string of the failed setup step with its fields put in.
+     *
+     * @param {string} key string key
+     * @param {object} err setup error
+     * @returns {string}
+     */
+    setupText(key, err) {
+        return this.strings[key].replace(/\{\$a->(\w+)\}/g, (m, k) => String({step: err.step, node: err.node,
+            code: err.exitcode, message: err.message}[k] ?? ''));
+    }
+
+    /**
+     * The window with the end of the output of the failed setup step (manager CONTRACTS §2.3 `setup_error.output`):
+     * stdout and stderr as the guest wrote them, text only.
+     */
+    showSetupOutput() {
+        const err = this.setupError;
+        if (!err || !(err.stdout || err.stderr)) {
+            return;
+        }
+        this.closeSetupOutput();
+        const make = (tag, className, text) => {
+            const el = document.createElement(tag);
+            if (className) {
+                el.className = className;
+            }
+            if (text !== undefined) {
+                el.textContent = text;
+            }
+            return el;
+        };
+        const dialog = make('dialog', 'setupout');
+        dialog.dataset.region = 'setupoutdialog';
+        const title = make('h2', 'setupout-h', this.setupText('setupoutput_title', err));
+        title.id = 'gns3lab-setupout-' + Date.now();
+        dialog.setAttribute('aria-labelledby', title.id);
+        dialog.append(title);
+        [['stdout', err.stdout], ['stderr', err.stderr]].filter(([, text]) => text).forEach(([name, text]) => {
+            const block = make('section', 'setupout-stream');
+            block.dataset.stream = name;
+            block.append(make('h3', '', name), make('pre', '', text));
+            dialog.append(block);
+        });
+        dialog.append(make('p', 'setupout-note', this.strings.setupoutput_note));
+        const close = make('button', 'btn btn-secondary', this.strings.setupoutput_close);
+        close.type = 'button';
+        close.addEventListener('click', () => this.closeSetupOutput());
+        dialog.append(close);
+        dialog.addEventListener('close', () => dialog.remove());
+        this.root.append(dialog);
+        this.setupOutDialog = dialog;
+        dialog.showModal();
+        // The end of a stream is what tells the cause: show the ends, not the beginnings.
+        dialog.querySelectorAll('pre').forEach(pre => {
+            pre.scrollTop = pre.scrollHeight;
+        });
+        close.focus();
+    }
+
+    /** Closes the window of the output of the setup step, if it is open. */
+    closeSetupOutput() {
+        if (this.setupOutDialog) {
+            const dialog = this.setupOutDialog;
+            this.setupOutDialog = null;
+            if (dialog.open) {
+                dialog.close();
+            }
+            dialog.remove();
+        }
     }
 
     /**

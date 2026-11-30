@@ -82,6 +82,8 @@ class DerivedImages:
         return images
 
     async def candidates(self, session):
+        if session.get('stage') == 'setup_debug':
+            return []  # The setup of the lab failed: its guests are not what the definition describes
         current = await self.store.session(session['id'])
         ws = await self.store.workspace(session['workspace_id'])
         catalog = await self.catalog(session['site'])
@@ -117,6 +119,8 @@ class DerivedImages:
             raise error(409, 'not_authoring', 'Only authoring sessions may capture images')
         if session['status'] not in ('running', 'stopped'):
             raise error(409, 'session_not_running', 'Session must be running or stopped')
+        if session.get('stage') == 'setup_debug':
+            raise error(409, 'setup_failed', 'The setup of the lab failed: its guests are not what the definition describes')
         if len(body.nodes) > self.settings.image_capture_max_nodes or len({n.name for n in body.nodes}) != len(body.nodes):
             raise error(400, 'invalid_request', 'Too many or duplicate capture nodes')
         existing = await self.get(session['id'])

@@ -1071,7 +1071,7 @@ export const init = (prefix) => {
     }
     const err = data.error;
     if (!setupForm.fix({step: String(err.step || ""), node: String(err.node || ""), exitcode: +err.exitcode || 0,
-        message: String(err.message || "")})) {
+        message: String(err.message || ""), stdout: String(err.stdout || ""), stderr: String(err.stderr || "")})) {
       toast(str("ed_setup_fix_missing", String(err.step || "")), true);
     }
     return true;

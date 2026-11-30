@@ -92,6 +92,7 @@ interface, router, exit, end, Ctrl+Z, Ctrl+U) меняют приглашени�
 - следующий запуск лабы с шагом "run" падает в нём: SETUP_FAILED (retryable false) и setup_error у failed-сессии;
   step — шаг с этим id или первый шаг "run":
     curl -X POST localhost:8090/mock/setup/fail-next -d '{"step": "web", "exit_code": 100, "message": "E: no nginx"}'
+    (необязательно "output": {"stdout": "…", "stderr": "…"} — конец вывода шага, менеджер 0.47.0; без него — пример apt)
 
 Управление для ручных проверок:
     curl -X POST localhost:8090/mock/nodes/<node_id>/stop    # нода остановлена: консоль закроется
@@ -140,6 +141,7 @@ GW_INTERNAL_KEY = os.environ.get("GW_INTERNAL_KEY", "dev-internal-key")
 GW_PUBLIC_URL = os.environ.get("GW_PUBLIC_URL", "ws://127.0.0.1:8080")
 RESUME = os.environ.get("MOCK_RESUME", "1") != "0"  # менеджер 0.5.1: работа сохраняется всегда
 QUEUED_FOR, STARTING_FOR, STOPPING_FOR = 1.0, 4.0, 2.0
+SETUP_DEBUG_FOR = 20 * 60  # SETUP_DEBUG_MINUTES of the manager, in seconds (CONTRACTS 2.8)
 FACTS_SCHEMA, FACTS_TTL, FACTS_PERIOD, FACTS_REFRESH_EVERY = "gns3lab.facts/1", 90, 30, 10  # seconds
 DEFAULT_MAX_DURATION, MAX_DURATION_LIMIT = 90, 480  # minutes
 
@@ -566,7 +568,8 @@ class Session:
         self.checks = None  # gns3lab.checks/1 of the activity (CONTRACTS §2.9, activity checks), None: the lab's
         self.checks_def = None
         self.checks_error = None
-        self.setup_error = None  # CONTRACTS 2.3: {step, node, exit_code, message} of a failed setup step
+        self.setup_error = None  # CONTRACTS 2.3: {step, node, exit_code, message, output?} of a failed setup step
+        self.setup_debug = False  # CONTRACTS 2.8: an authoring run with a failed step stays running (stage setup_debug)
 
     def status(self):
         return self.state()[0]
@@ -576,7 +579,8 @@ class Session:
         now = time.time()
         if self.stop_requested is not None:
             if now - self.stop_requested >= STOPPING_FOR:
-                return "stopped", "stopped", None
+                # A debug run ends as the failed setup it is (CONTRACTS 2.8)
+                return ("failed", "failed", None) if self.setup_debug else ("stopped", "stopped", None)
             return "stopping", "lab_stop", None
         age = now - self.created
         if age < QUEUED_FOR:
@@ -584,10 +588,14 @@ class Session:
         if age < QUEUED_FOR + STARTING_FOR:
             part = (age - QUEUED_FOR) / STARTING_FOR
             if self.fail and part >= 0.5:
-                return "failed", "failed", None
+                return ("running", "setup_debug", None) if self.setup_debug else ("failed", "failed", None)
             if part < 0.4:
                 return "starting", "ct_start", None
             return "starting", "lab_wait", int((part - 0.4) / 0.6 * 100)
+        if self.fail and self.setup_debug:
+            if age > QUEUED_FOR + STARTING_FOR + SETUP_DEBUG_FOR:
+                return "failed", "failed", None
+            return "running", "setup_debug", None
         if self.fail:
             return "failed", "failed", None
         if age > QUEUED_FOR + STARTING_FOR + self.max_duration:
@@ -664,6 +672,8 @@ class Manager:
         self.observe(s)
         status, stage, progress = s.state()
         message = MESSAGES.get(status, "Лаба не запустилась")
+        if stage == "setup_debug":
+            message = "Преднастрой не прошёл: лаба оставлена для отладки"
         if status in ("stopping", "stopped") and s.stopped_by_teacher:
             message = "Лаба остановлена преподавателем"
         if status == "stopped" and getattr(s, "stopped_by_maintenance", False):
@@ -678,7 +688,8 @@ class Manager:
             "status_message": message + (f" {progress}%" if progress is not None else ""),
             "error": dict(s.fail) if status == "failed" else None,
             "started_at": iso(s.started) if status in ("running", "stopping", "stopped") else None,
-            "expires_at": iso(s.started + s.max_duration) if status in ("running", "stopping") else None,
+            "expires_at": iso(s.started + (SETUP_DEBUG_FOR if s.setup_debug else s.max_duration))
+            if status in ("running", "stopping") else None,
         }
         if progress is not None:
             body["progress"] = progress
@@ -690,15 +701,16 @@ class Manager:
         body["checks_source"] = "activity" if s.checks is not None or s.checks_error else "lab"
         if s.checks_error:
             body["checks_error"] = s.checks_error
-        if status == "failed" and s.setup_error:
+        if (status == "failed" or stage == "setup_debug") and s.setup_error:
             body["setup_error"] = dict(s.setup_error)
         if s.mode:
             body['mode'] = s.mode
-            body['capture_nodes'] = [{'name': n['name'], 'status': s.node_statuses.get(n['name'], 'unknown')}
-                                     for n in (s.definition or {}).get('nodes', [])
-                                     if n['name'] in self.started_nodes.get(s.workspace, set())
-                                     and next((i for i in IMAGES if i['id'] == n['image']), {}).get('kind') == 'qemu'
-                                     and next((i for i in IMAGES if i['id'] == n['image']), {}).get('capture') is not False]
+            body['capture_nodes'] = [] if stage == 'setup_debug' else [
+                {'name': n['name'], 'status': s.node_statuses.get(n['name'], 'unknown')}
+                for n in (s.definition or {}).get('nodes', [])
+                if n['name'] in self.started_nodes.get(s.workspace, set())
+                and next((i for i in IMAGES if i['id'] == n['image']), {}).get('kind') == 'qemu'
+                and next((i for i in IMAGES if i['id'] == n['image']), {}).get('capture') is not False]
         return body
 
     def present(self, s):
@@ -955,8 +967,14 @@ async def create_session(request):
         steps = normal_setup(body.get("lab"))
         step = next((x for x in steps if x["id"] == want.get("step")), steps[0])
         s.fail = {"code": "SETUP_FAILED", "retryable": False}
+        # An authoring run stays up for debugging (CONTRACTS 2.8, SETUP_DEBUG_MINUTES); "debug": false — as a student's
+        s.setup_debug = authoring and want.get("debug", True) is not False
         s.setup_error = {"step": step["id"], "node": step["node"], "exit_code": int(want.get("exit_code", 100)),
                          "message": str(want.get("message", "E: Unable to locate package nginx"))[:100]}
+        output = want.get("output", {"stdout": "Reading package lists...\nBuilding dependency tree...\n",
+                                     "stderr": "E: Unable to locate package nginx\n"})
+        if isinstance(output, dict) and any(output.get(k) for k in ("stdout", "stderr")):
+            s.setup_error["output"] = {k: str(output.get(k) or "")[-4000:] for k in ("stdout", "stderr")}
         m.setup_fail_next = None
     s.workspace = m.workspaces.setdefault((site, user_id, instance_id, s.key), len(m.workspaces) + 1)
     for node in m.labs[s.key]['doc']['topology']['nodes']:
@@ -1356,7 +1374,7 @@ def normal_setup(lab):
 async def mock_setup_fail_next(request):
     body = await request.json() if (await request.text()).strip() else {}
     m: Manager = request.app["m"]
-    m.setup_fail_next = {k: body[k] for k in ("step", "exit_code", "message") if k in body}
+    m.setup_fail_next = {k: body[k] for k in ("step", "exit_code", "message", "output", "debug") if k in body}
     return web.json_response({"setup_fail_next": m.setup_fail_next})
 
 

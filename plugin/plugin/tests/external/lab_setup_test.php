@@ -187,7 +187,18 @@ final class lab_setup_test extends \advanced_testcase {
             get_state::execute($lab->cmid, (int) $student->id));
 
         $this->assertSame(['step' => 'web', 'node' => 'PC1', 'exitcode' => 100,
-            'message' => 'E: Unable to locate package <nginx>'], $state['session']['setuperror']);
+            'message' => 'E: Unable to locate package <nginx>', 'stdout' => '', 'stderr' => ''],
+            $state['session']['setuperror']);
+
+        // The ends of the output of the step (manager 0.47.0): text of the guest, the end of a long stream.
+        $session = self::failed_session();
+        $session['setup_error']['output'] = ['stdout' => str_repeat('x', 5000) . 'end',
+            'stderr' => "E: Unable to locate package <nginx>\n"];
+        $this->manager->on('GET', '/api/v1/sessions', 200, $session);
+        $state = external_api::clean_returnvalue(get_state::execute_returns(),
+            get_state::execute($lab->cmid, (int) $student->id));
+        $this->assertSame(str_repeat('x', 3997) . 'end', $state['session']['setuperror']['stdout']);
+        $this->assertSame("E: Unable to locate package <nginx>\n", $state['session']['setuperror']['stderr']);
 
         // Another failure has no step, even for an observer.
         $other = fake_manager::session('failed');
@@ -216,6 +227,22 @@ final class lab_setup_test extends \advanced_testcase {
 
         $this->assertSame('web', $result['state']['session']['setuperror']['step']);
         $this->assertSame(100, $result['state']['session']['setuperror']['exitcode']);
+
+        // Kept running for debugging (manager CONTRACTS §2.8, stage setup_debug): the step is there too.
+        $debug = fake_manager::session('running');
+        $debug['mode'] = 'authoring';
+        $debug['stage'] = 'setup_debug';
+        $debug['setup_error'] = $session['setup_error'];
+        $this->manager->on('GET', '/api/v1/sessions', 200, $debug);
+        $result = external_api::clean_returnvalue(authoring::execute_returns(), authoring::execute($labid, 'state'));
+        $this->assertSame('running', $result['state']['session']['status']);
+        $this->assertSame('web', $result['state']['session']['setuperror']['step']);
+
+        // Another running session has no step, whatever the manager sends.
+        $debug['stage'] = 'ready';
+        $this->manager->on('GET', '/api/v1/sessions', 200, $debug);
+        $result = external_api::clean_returnvalue(authoring::execute_returns(), authoring::execute($labid, 'state'));
+        $this->assertArrayNotHasKey('setuperror', $result['state']['session']);
     }
 
     public function test_the_checks_of_an_activity_know_the_setup_of_its_lab_without_the_code(): void {

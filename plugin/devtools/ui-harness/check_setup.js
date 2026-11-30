@@ -277,6 +277,20 @@ const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stu
         check('the observer sees the step, the device, the code and the line as text',
             /Шаг преднастроя «web» на PC1 вышел с кодом 100: E: Unable to locate package <nginx>/.test(await text(detail))
             && await page.locator('[data-region="setupfix"]').isHidden());
+        const outButton = page.locator('[data-region="setupoutput"]');
+        check('…and "Step output"', await outButton.isVisible() && /Вывод шага/.test(await text(outButton)));
+        await outButton.click();
+        const outDialog = page.locator('dialog[data-region="setupoutdialog"]');
+        await until(async() => outDialog.isVisible(), 3000);
+        check('the output window shows stdout and stderr of the step as text, not HTML',
+            /Вывод шага преднастроя «web» на PC1/.test(await text(outDialog.locator('h2')))
+            && (await outDialog.locator('[data-stream="stdout"] pre').textContent()).includes('<b>Building</b> dependency')
+            && await outDialog.locator('b').count() === 0
+            && /Unable to locate package <nginx>/.test(await outDialog.locator('[data-stream="stderr"] pre').textContent()));
+        await page.screenshot({path: path.join(SHOTS, 'setup-output.png')});
+        await outDialog.getByRole('button', {name: 'Закрыть', exact: true}).click();
+        await until(async() => (await outDialog.count()) === 0, 3000);
+        check('…closes with "Close"', (await outDialog.count()) === 0);
 
         // ---- The authoring run: the failed step and "Prompt: fix the step" in the editor.
         await page.goto(`${BASE}/editor.ru.setup-authoring.html${MIN}`);
@@ -285,16 +299,35 @@ const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stu
         await until(async() => !(await run.isDisabled()), 8000);
         check('the mock manager takes the order to fail a setup step',
             (await post(`${MOCK}/mock/setup/fail-next`, {step: 'web', exit_code: 100,
-                message: 'E: Unable to locate package nginx'})) === 200);
+                message: 'E: Unable to locate package nginx', output: {stdout: 'Reading package lists...\n',
+                    stderr: 'E: Unable to locate package nginx\nE: no nginx-full\n'}})) === 200);
         await run.click();
         await page.locator('dialog iframe').waitFor();
         const frame = page.frameLocator('dialog iframe');
         const fixButton = frame.locator('[data-region="setupfix"]');
         const shown = await until(async() => fixButton.isVisible(), 20000);
-        check('the authoring page shows the failed step and "Prompt: fix the step"', !!shown
-            && /«web» на PC1 вышел с кодом 100: E: Unable to locate package nginx/.test(
+        // The manager keeps an authoring run with a failed step running for debugging (CONTRACTS §2.8, setup_debug).
+        const stopButton = frame.locator('[data-region="stop"]');
+        check('the authoring run stays up for debugging: the failed step, "Prompt: fix the step", "Stop"', !!shown
+            && /«web» на PC1 вышел с кодом 100: E: Unable to locate package nginx\. Лаба оставлена для отладки/.test(
                 await text(frame.locator('[data-region="setuperror"]')))
-            && /не подготовилась/.test(await raw(frame.locator('[data-region="status"]'))));
+            && await frame.locator('[data-region="setuperror"].debug').isVisible()
+            && await frame.locator('[data-region="setupoutput"]').isVisible() && await stopButton.isVisible()
+            && !/не подготовилась/.test(await raw(frame.locator('[data-region="status"]'))));
+        // The consoles work: the author looks into the guests where the step failed.
+        await frame.locator('.node.st-started').first().waitFor({timeout: 15000});
+        const halo = await frame.locator('.node.st-started circle.halo').first().boundingBox();
+        await page.mouse.dblclick(halo.x + halo.width / 2, halo.y + halo.height / 2);
+        const opened = await until(async() => (await frame.locator('.xterm').count()) > 0, 10000);
+        check('…and a console of the debug run opens', !!opened);
+        await page.screenshot({path: path.join(SHOTS, 'setup-authoring-debug.png')});
+        await stopButton.click();
+        const ended = await until(async() => /не подготовилась/.test(await raw(frame.locator('[data-region="status"]'))),
+            10000);
+        check('…stopped, it ends as the failed setup: the step and "Prompt: fix the step" stay', !!ended
+            && /«web» на PC1 вышел с кодом 100: E: Unable to locate package nginx$/.test(
+                await text(frame.locator('[data-region="setuperror"]')))
+            && await fixButton.isVisible() && !(await frame.locator('[data-region="setuperror"].debug').count()));
         await page.screenshot({path: path.join(SHOTS, 'setup-authoring-failed.png')});
         await fixButton.click();
         const fix = page.locator('dialog.ed-prompt-dialog');
@@ -303,6 +336,8 @@ const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stu
         check('the window of the prompt opens in the editor with the step, the error and the code in the task',
             /Шаг web на PC1 вышел с кодом 100: E: Unable to locate package nginx/.test(task)
             && /apt-get install -y nginx/.test(task) && /Верни только его/.test(task)
+            && task.includes('Конец вывода шага:\nstdout:\nReading package lists...\n\n'
+                + 'stderr:\nE: Unable to locate package nginx\nE: no nginx-full\n')
             && /Исправление шага web/.test(await text(fix.locator('[data-prompt-note]'))), task);
         await fix.locator('[data-prompt-tab="answer"]').first().click();
         await fix.locator('[data-prompt-answer]').fill(answer([{id: 'web', title: 'nginx на PC1, с обновлением', node: 'PC1',
