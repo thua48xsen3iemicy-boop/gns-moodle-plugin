@@ -442,9 +442,10 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         body = {"schema": "gns3lab.info/1", "version": VERSION, "session_schemas": ["gns3lab.session/1"],
                 "options": list(OPTIONS), "features": features}
         if settings.images is not None:
-            # lab-setup: the teacher's setup steps `setup` of gns3lab.lab/2 (CONTRACTS 2.6), SETUP_FAILED (2.5)
-            features += ["images", "lab_definitions", "lab_constructor", "lab-setup", "random_ifnames", "extra_disks",
-                         "extra_consoles"]
+            # lab-setup: the teacher's setup steps `setup` of gns3lab.lab/2 (CONTRACTS 2.6), SETUP_FAILED (2.5);
+            # setup-iol-console: their field `console` (lines typed into the console of an IOL node; slot `iol-console`)
+            features += ["images", "lab_definitions", "lab_constructor", "lab-setup", "setup-iol-console",
+                         "random_ifnames", "extra_disks", "extra_consoles"]
             body["lab_formats"] = list(labdef.FORMATS)
             body["limits"] = site.limits.public()
         if await services.derived.enabled():

@@ -1039,9 +1039,28 @@ class Orchestrator:
         if s["stop_requested"]:
             return await self._goto_stop(s, lab_may_exist=call is not None)
         if call is None or call["status"] != "succeeded":
-            ticket, _ = await self._ticket(s)
+            ticket, ws = await self._ticket(s)
+            if (call is None or call["status"] == "failed") and not ws["deployed"] \
+                    and labsetup.has_console(ws["definition"]):
+                await self._require_iol_console(s)
             await self._submit(s, "deploy", lambda: ticket)
         return await self._goto(s, "lab_wait", "Запуск лабы…")
+
+    async def _require_iol_console(self, s):
+        """A lab with console steps (`setup`, CONTRACTS 2.6) is created only by a slot with `iol-console` (4.2): an older
+        one would type the steps without answering IOS, saving or naming the failed line. Asked of the running slot
+        before the first deploy of the project (a resumed project types nothing)."""
+        try:
+            features = (await self._slot(s).capabilities()).get("features") or []
+        except SlotOwnerLost:
+            raise
+        except SlotUnavailable:
+            raise Wait("Слот недоступен, повтор…") from None
+        except SlotError:
+            features = []  # A slot without /v1/capabilities
+        if "iol-console" not in features:
+            raise Failure("Слот не умеет вводить команды преднастроя в консоль IOL (нужен слот 0.33.0 с iol-console)",
+                          "SLOT_REJECTED", slot_state="free")
 
     async def _stage_lab_wait(self, s):
         call = await self.store.current_call(s, ("deploy",))
@@ -1067,11 +1086,12 @@ class Orchestrator:
                                   "продолжить его нельзя", "SLOT_COLD_RESUME_UNSUPPORTED", slot_state="free")
                 if err.get("code") == "PROJECT_MISSING":
                     raise Failure("Проекта лабы нет в каталоге студента", "PROJECT_MISSING", slot_state="free")
-                if labsetup.MARKER in text and s["lab_def"]:
-                    # A step of the teacher's setup failed (its wrapper put the marker last in stderr): the same lab
-                    # fails the same way again, so not SLOT_OPERATION_FAILED, which invites a retry.
+                if labsetup.may_be_setup(text) and s["lab_def"]:
+                    # A step of the teacher's setup failed (its wrapper put the marker last in stderr, or the slot named
+                    # the console command of an IOL node): the same lab fails the same way again, so not
+                    # SLOT_OPERATION_FAILED, which invites a retry.
                     failed = labsetup.failure(text, (await self.store.workspace(s["workspace_id"]))["definition"],
-                                              err.get("output"))
+                                              err.get("output"), call["body"])
                     if failed is not None:
                         source = {"error": err, "operation_id": str(call["operation_id"])}
                         if s.get("mode") == "authoring" and self.settings.setup_debug_minutes and not s["stop_requested"]:

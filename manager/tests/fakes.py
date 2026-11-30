@@ -354,6 +354,7 @@ class FakeSlot:
         self.refreshes = []  # project ids the manager asked to collect now
         self.on_refresh = None  # callable(project_id): what the slot does on a refresh (collects, drops it...)
         self.exec_shell = False  # exec-shell (CONTRACTS 4.2): PowerShell for Windows, `shell`, EXEC_TIMEOUT
+        self.iol_console = True  # iol-console (CONTRACTS 4.2): console steps of IOL nodes
         self.exec_requests = []  # (project_id, node_id, body) of POST .../qga/exec
         # callable(node_id, body) -> (status, body) of POST .../qga/exec; by default every command succeeds
         self.on_exec = lambda node_id, body: (200, {"exit_code": 0, "stdout": "", "stderr": ""})
@@ -453,7 +454,8 @@ class FakeSlot:
         if path == "/v1/capabilities":
             return self._json(200, {"features": (["guest-shutdown"] if self.guest_shutdown else [])
                                     + (["iso-mount"] if self.iso_mount else [])
-                                    + (["exec-shell"] if self.exec_shell else [])})
+                                    + (["exec-shell"] if self.exec_shell else [])
+                                    + (["iol-console"] if self.iol_console else [])})
         if path == "/v1/readyz":
             self.timeline.append(("slot:readyz", self.ready))
             return self._json(200 if self.ready else 503,

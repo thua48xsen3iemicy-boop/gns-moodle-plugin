@@ -5,6 +5,8 @@ A step belongs to one node and runs once, when the student's project is created,
 
 - a QEMU node with a guest agent takes `run`, a script of its guest's shell: a `ProvisionCommand` after the built-in ones;
 - an IOL node takes `config`, lines of `startup-config`: they go into `NodeSpec.nvram_config` before its final `end`;
+  or `console`, lines typed into its console after it booted, in privileged EXEC: a `ProvisionCommand` the slot types
+  line by line and saves with `write memory` (slot `iol-console`, CONTRACTS 4.2);
 - a VPCS node takes `config`, VPCS commands: they go into `NodeSpec.startup_script` after the address of the segment.
 
 A failed `run` fails the lab (lab constructor §7.4). The slot keeps only the last line of the command's stderr in its error
@@ -15,6 +17,10 @@ text (`provision_failure` of the slot, cut to 200 characters), so the manager wr
 and failure() finds it in the slot's error: SETUP_FAILED with `setup_error` instead of a retryable SLOT_OPERATION_FAILED.
 Slot 0.32.0 adds `error.output`, the ends of stdout and stderr of the failed command: `setup_error.output` (output_of()).
 Stage 2 (a report of every command from the slot) makes the wrapper unnecessary.
+
+A `console` step needs no wrapper: the slot names the command and the line IOS rejected (`IOL console command <n> line
+<m> failed on node <node>: <IOS line>`), and failure() finds the step by the number of the command among the
+provisioning commands of the node in the ticket: the console steps are the last ones, in the order of `setup`.
 """
 
 import re
@@ -22,9 +28,10 @@ import re
 from . import iosconfig
 from . import scripts as scripts_mod
 
-FIELDS = {"id", "title", "node", "run", "config", "shell", "timeout"}
+FIELDS = {"id", "title", "node", "run", "config", "console", "shell", "timeout"}
 RUN_FIELDS = {"id", "title", "node", "run", "shell", "timeout"}
 CONFIG_FIELDS = {"id", "title", "node", "config"}
+CONSOLE_FIELDS = {"id", "title", "node", "console", "timeout"}
 SHELLS = scripts_mod.SHELLS
 STAGE1_SHELLS = ("sh", "routeros")  # powershell needs `setup-windows` (stage 2)
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -37,6 +44,16 @@ MAX_TIMEOUT = 120  # ProvisionCommand.timeout_seconds of the slot
 MAX_TOTAL_TIMEOUT = 600
 MAX_IOS_CONFIG = iosconfig.MAX_CONFIG
 MAX_VPCS_SCRIPT = 4096
+MAX_CONSOLE = 4000  # Characters of `console`: about a hundred lines typed one by one within the step's timeout
+MAX_CONSOLE_LINE = 250  # Characters of a line of `console`: the slot sets `terminal width 512`, the prompt takes the rest
+# A node with console steps waits for the first prompt of IOS and saves the configuration: what the first start of the lab
+# may take more (SLOT_IOL_CLI_BOOT_TIMEOUT of the slot, 180 s by default, and its 60 s for `write memory`).
+CONSOLE_NODE_SECONDS = 240
+# `reload` (and its abbreviations from `rel`) would restart IOS in the middle of the slot's exchange.
+RELOAD_RE = re.compile(r"^\s*(?:do\s+)?rel(?:o(?:a(?:d)?)?)?(?:\s|$)", re.I | re.M)
+# The error of the slot for a console step (slot 0.33.0, CONTRACTS 4.2).
+IOL_RE = re.compile(r"IOL console (?:command (\d{1,4}) line (\d{1,5}) (failed|timed out)|(failed)) on node "
+                    r"([A-Za-z0-9][A-Za-z0-9_.-]*)( before the first command)?(?: after (\d{1,4}) s)?: (.*)")
 CONFIG_RE = re.compile(r"[\x20-\x7e\n]*")  # Printable ASCII and line feeds: what IOS and VPCS read from a file
 MARKER = "gns3lab-setup"
 MESSAGE_CHARS = 100  # Of the step's stderr line in the marker: the marker stays within the slot's 200 characters
@@ -184,12 +201,40 @@ def check(raw, *, nodes: dict, known: set, problem) -> list:
             entry.update(run=run, timeout=timeout)
             if shell is not None:
                 entry["shell"] = shell
+        elif info["kind"] == "ios" and "console" in item:
+            for key in sorted(set(item) & (FIELDS - CONSOLE_FIELDS)):
+                bad(key, "unknown_field", "a step has `config` or `console`, not both" if key == "config"
+                    else f"{node} takes `config` or `console`")
+            console = item["console"]
+            if not isinstance(console, str) or not console.strip():
+                bad("console", "bad_type", "non-empty string")
+            elif not CONFIG_RE.fullmatch(console):
+                bad("console", "bad_format", "printable ASCII lines")
+            elif len(console) > MAX_CONSOLE:
+                bad("console", "too_large", f"at most {MAX_CONSOLE} characters")
+            else:
+                long = next((n for n, line in enumerate(console.split("\n"), 1) if len(line) > MAX_CONSOLE_LINE), None)
+                if long is not None:
+                    bad("console", "too_large", f"line {long}: at most {MAX_CONSOLE_LINE} characters")
+                elif "?" in console:
+                    bad("console", "bad_format", "no '?': IOS shows the help for it")
+                elif RELOAD_RE.search(console):
+                    bad("console", "bad_format", "no reload")
+            timeout = item.get("timeout", DEFAULT_TIMEOUT)
+            if not is_int(timeout):
+                bad("timeout", "bad_type", "integer")
+            elif not 1 <= timeout <= MAX_TIMEOUT:
+                bad("timeout", "out_of_range", f"1..{MAX_TIMEOUT}")
+            else:
+                total += timeout
+            entry.update(console=console, timeout=timeout)
         else:
             for key in sorted(set(item) & (FIELDS - CONFIG_FIELDS)):
-                bad(key, "unknown_field", f"{node} takes `config`")
+                bad(key, "unknown_field", f"a `config` step has no `{key}`" if info["kind"] == "ios"
+                    else f"{node} takes `config`")
             config = item.get("config")
             if config is None:
-                bad("config", "required")
+                bad("config", "required", "`config` or `console`" if info["kind"] == "ios" else "")
             elif not isinstance(config, str) or not config.strip():
                 bad("config", "bad_type", "non-empty string")
             elif not CONFIG_RE.fullmatch(config):
@@ -230,13 +275,32 @@ def wrap(step: dict, shell: str) -> str:
 
 
 def lines_of(steps) -> list:
-    """The `config` lines of the steps in order, without the empty lines at their ends."""
-    return [line for step in steps for line in step["config"].strip("\n").split("\n")]
+    """The `config` lines of the steps in order, without the empty lines at their ends (console steps have none)."""
+    return [line for step in steps if "config" in step for line in step["config"].strip("\n").split("\n")]
+
+
+def console_steps(steps) -> list:
+    """The `console` steps among `steps`, in their order."""
+    return [step for step in steps if "console" in step]
+
+
+def console_commands(steps) -> list:
+    """The provisioning commands of the console steps of an IOL node: the text as written, one command a step (the
+    slot types it line by line, counting the lines as written, and saves the configuration after the last command)."""
+    return [{"command": step["console"], "timeout_seconds": step["timeout"]} for step in console_steps(steps)]
+
+
+def has_console(definition: dict | None) -> bool:
+    """Does the lab type commands into the console of an IOL node (the slot needs `iol-console`)?"""
+    return any("console" in step for step in (definition or {}).get("setup") or [])
 
 
 def ios_config(name: str, base, steps) -> str:
     """`nvram_config` of an IOL node with its steps: the configuration of the segments (or the same header the
-    compiler gives a configured node) with the lines of the steps before the final `end`. Not checked for size."""
+    compiler gives a configured node) with the lines of the `config` steps before the final `end`. Not checked for size.
+
+    A node with console steps only gets the header too: `no ip domain-lookup` (a mistyped command is not a host name to
+    look up for seconds), `exec-timeout 0 0` and `logging synchronous` on the console the slot types into."""
     lines = lines_of(steps)
     if base is None:
         return "\n".join([*iosconfig.head(name), *iosconfig.CONSOLE, *lines, "end"]) + "\n"
@@ -259,8 +323,12 @@ def by_node(definition: dict) -> dict:
 
 
 def total_timeout(definition: dict) -> int:
-    """How much longer the first start of the lab may take: the timeouts of its `run` steps."""
-    return sum(step.get("timeout", 0) for step in definition.get("setup") or [] if "run" in step)
+    """How much longer the first start of the lab may take: the timeouts of its `run` and `console` steps, and for each
+    IOL node with console steps the wait for its first prompt and the saving of its configuration."""
+    steps = definition.get("setup") or []
+    nodes = {step["node"] for step in steps if "console" in step}
+    return sum(step.get("timeout", 0) for step in steps if "run" in step or "console" in step) \
+        + CONSOLE_NODE_SECONDS * len(nodes)
 
 
 def output_of(output) -> dict | None:
@@ -284,9 +352,51 @@ def output_of(output) -> dict | None:
     return out if any(text.strip() for text in out.values()) else None
 
 
-def failure(text: str, definition: dict | None, output=None):
-    """`setup_error` of a failed operation of the slot whose error text carries the marker of a step of this lab,
-    else None: {"step", "node", "exit_code", "message"} and, from `error.output` of the slot (0.32.0), "output"."""
+def may_be_setup(text: str) -> bool:
+    """May the error text of the slot be the failure of a setup step (failure() decides)?"""
+    return MARKER in (text or "") or IOL_RE.search(text or "") is not None
+
+
+def console_failure(text: str, definition: dict, ticket: dict | None):
+    """The step and message of a failed console step from the error of the slot (`IOL console command <n> line <m> …`)
+    and the ticket it ran: the console steps of a node are the last of its provisioning commands. Else None."""
+    found = IOL_RE.search(text or "")
+    if found is None or not isinstance(ticket, dict):
+        return None
+    name = found[5]
+    own = console_steps(by_node(definition).get(name, []))
+    spec = next((n for n in ticket.get("nodes") or [] if isinstance(n, dict) and n.get("name") == name), None)
+    if not own or spec is None:
+        return None
+    if found[6]:  # Before the first command: the console asks for a login or a password
+        step, message = own[0], found[8]
+    elif found[1] is None:
+        return None
+    else:
+        index = int(found[1]) - 1 - (len(spec.get("provisioning") or []) - len(own))
+        if not 0 <= index < len(own):
+            return None  # A command of the image
+        step = own[index]
+        timed = f"timed out after {found[7]} s: " if found[3] == "timed out" else ""
+        message = f"line {found[2]}: {timed}{found[8]}"
+    return step, message
+
+
+def failure(text: str, definition: dict | None, output=None, ticket=None):
+    """`setup_error` of a failed operation of the slot whose error text carries the marker of a step of this lab (or,
+    with the ticket of the deploy, the error of the slot for a console step), else None: {"step", "node", "exit_code",
+    "message"} and, from `error.output` of the slot (0.32.0), "output"."""
+    if definition and IOL_RE.search(text or ""):
+        found = console_failure(text, definition, ticket)
+        if found is None:
+            return None
+        step, message = found
+        failed = {"step": step["id"], "node": step["node"], "exit_code": 1,
+                  "message": message.strip()[:MESSAGE_CHARS].strip()}
+        shown = output_of(output)
+        if shown is not None:
+            failed["output"] = shown
+        return failed
     found = None
     for found in MARKER_RE.finditer(text or ""):
         pass
@@ -309,10 +419,10 @@ def prompt_fingerprint() -> dict:
     The prompt files carry a copy of it; tests/test_setup_prompt.py fails when the format moves on without them.
     """
     return {"format": "gns3lab.lab/2", "field": "setup", "step_fields": sorted(FIELDS),
-            "run": sorted(RUN_FIELDS), "config": sorted(CONFIG_FIELDS),
-            "kinds": {"run": "qemu with a guest agent", "config": ["iou", "vpcs"]},
+            "run": sorted(RUN_FIELDS), "config": sorted(CONFIG_FIELDS), "console": sorted(CONSOLE_FIELDS),
+            "kinds": {"run": "qemu with a guest agent", "config": ["iou", "vpcs"], "console": ["iou"]},
             "shells": list(STAGE1_SHELLS),
             "limits": {"steps": MAX_STEPS, "title": MAX_TITLE, "run_bytes": MAX_RUN_BYTES,
                        "timeout": MAX_TIMEOUT, "timeout_default": DEFAULT_TIMEOUT,
                        "timeout_total": MAX_TOTAL_TIMEOUT, "ios_config": MAX_IOS_CONFIG,
-                       "vpcs_script": MAX_VPCS_SCRIPT}}
+                       "vpcs_script": MAX_VPCS_SCRIPT, "console": MAX_CONSOLE, "console_line": MAX_CONSOLE_LINE}}

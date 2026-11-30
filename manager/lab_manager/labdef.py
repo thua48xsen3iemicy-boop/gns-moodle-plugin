@@ -535,6 +535,9 @@ def deploy_ticket(definition: dict, images: dict, *, project_id: str, project_na
                                           "timeout_seconds": step["timeout"]} for step in own)]
         elif own and image.kind == "iou":
             spec["nvram_config"] = labsetup.ios_config(node["name"], preset.get("nvram_config"), own)
+            # Console steps: typed by the slot after the commands of the image, then saved (`iol-console`, CONTRACTS 4.2).
+            # Only a node with them carries provisioning: the tickets of other labs do not change.
+            options["provisioning"] = [*options.get("provisioning", []), *labsetup.console_commands(own)]
         elif own and image.kind == "vpcs":
             options["startup_script"] = labsetup.vpcs_script(options.get("startup_script", ""), own)
         if not options.get("provisioning"):

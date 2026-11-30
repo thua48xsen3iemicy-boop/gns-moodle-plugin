@@ -473,3 +473,172 @@ async def test_the_first_start_may_take_the_timeouts_of_the_steps(tmp_path, dsn)
         await env.run(2)
         s = await env.services.store.session(sid)
         assert s["error"]["code"] == "TIMEOUT" and s["error"]["stage"] == "lab_wait", s["status_message"]
+
+
+# ---------------------------------------------------------------- console steps of IOL nodes (`setup-iol-console`)
+
+SSH = ("configure terminal\nip domain-name lab.local\ncrypto key generate rsa general-keys modulus 2048\n"
+       "ip ssh version 2\nend")
+
+
+def console(**fields):
+    """A console step on R2 (an IOL router without segments); a field given as None is left out."""
+    return step(**{"node": "R2", "run": None, "console": SSH, **fields})
+
+
+def test_console_steps_are_normalized_with_their_timeout():
+    definition = check(lab_with([console(id="ssh"), console(id="more", timeout=30, console="show version\n")]),
+                       ALL_IMAGES, ALL).definition
+    assert definition["setup"] == [{"id": "ssh", "title": "T", "node": "R2", "console": SSH, "timeout": 60},
+                                   {"id": "more", "title": "T", "node": "R2", "console": "show version\n",
+                                    "timeout": 30}]
+    assert labsetup.has_console(definition) and not labsetup.has_console(check(LAB, ALL_IMAGES, ALL).definition)
+    # The timeouts count into the 600 s of all steps, and the first start waits for the prompt and the save too
+    assert labsetup.total_timeout(definition) == 90 + labsetup.CONSOLE_NODE_SECONDS
+    steps = [console(id="a", timeout=120), console(id="b", timeout=120), step(id="c", timeout=120),
+             step(id="d", timeout=120), step(id="e", timeout=120), console(id="f", timeout=1)]
+    assert ("setup", "out_of_range") in problems(lab_with(steps))
+
+
+@pytest.mark.parametrize("steps,expected", [
+    ([console(config="hostname R2")], ("setup[0].config", "unknown_field")),  # One of `config` and `console`
+    ([console(node="PC3")], ("setup[0].console", "unknown_field")),  # VPCS takes `config` only
+    ([console(node="PC1")], ("setup[0].console", "unknown_field")),  # QEMU takes `run`
+    ([console(shell="sh")], ("setup[0].shell", "unknown_field")),
+    ([console(console="")], ("setup[0].console", "bad_type")),
+    ([console(console=["end"])], ("setup[0].console", "bad_type")),
+    ([console(console="configure terminal\r\nend")], ("setup[0].console", "bad_format")),
+    ([console(console="description сервер")], ("setup[0].console", "bad_format")),
+    ([console(console="show ip interface brief | include up\tx")], ("setup[0].console", "bad_format")),
+    ([console(console="show ?")], ("setup[0].console", "bad_format")),  # IOS shows the help
+    ([console(console="write memory\nreload")], ("setup[0].console", "bad_format")),
+    ([console(console="configure terminal\n do rel")], ("setup[0].console", "bad_format")),
+    ([console(console="x" * 4001)], ("setup[0].console", "too_large")),
+    ([console(console="end\n" + "x" * 251)], ("setup[0].console", "too_large")),
+    ([console(timeout=0)], ("setup[0].timeout", "out_of_range")),
+    ([console(timeout=121)], ("setup[0].timeout", "out_of_range")),
+    ([console(timeout=1.5)], ("setup[0].timeout", "bad_type")),
+    ([step(node="R2", run=None, config="ip routing", timeout=5)], ("setup[0].timeout", "unknown_field")),
+])
+def test_console_problems(steps, expected):
+    assert expected in problems(lab_with(steps))
+
+
+def test_console_lines_that_are_allowed():
+    check(lab_with([console(console="x" * 250 + "\n" + "y" * 250)]), ALL_IMAGES, ALL)
+    check(lab_with([console(console="ip dhcp release\nshow release\nconfigure terminal\nip routing\nend")]),
+          ALL_IMAGES, ALL)
+    check(lab_with([console(console=("description " + "x" * 200 + "\n") * 18)]), ALL_IMAGES, ALL)  # 3996 characters
+
+
+def test_console_steps_become_the_provisioning_of_the_node_after_its_nvram():
+    steps = [console(id="ssh"), step(id="ospf", node="R2", run=None, config="router ospf 1\n"),
+             console(id="banner", console="configure terminal\nbanner motd ^Hi^\nend", timeout=20),
+             console(id="r1", node="R1", console="show ip interface brief")]
+    definition = check(lab_with(steps), ALL_IMAGES, ALL).definition
+    nodes = nodes_of(definition)
+    # The NVRAM gets the config steps (and the header the console needs), the console steps the provisioning, in order
+    assert nodes["R2"]["nvram_config"] == ("hostname R2\nno ip domain-lookup\nline con 0\n exec-timeout 0 0\n"
+                                           " logging synchronous\nrouter ospf 1\nend\n")
+    assert nodes["R2"]["provisioning"] == [{"command": SSH, "timeout_seconds": 60},
+                                           {"command": "configure terminal\nbanner motd ^Hi^\nend",
+                                            "timeout_seconds": 20}]
+    plain = nodes_of(check(LAB, ALL_IMAGES, ALL).definition)["R1"]
+    assert nodes["R1"]["nvram_config"] == plain["nvram_config"]  # A console step does not change the NVRAM
+    assert nodes["R1"]["provisioning"] == [{"command": "show ip interface brief", "timeout_seconds": 60}]
+    slot_models().DeployTicket.model_validate(ticket(definition))
+    # A node with console steps only gets the header of the compiler
+    only = nodes_of(check(lab_with([console()]), ALL_IMAGES, ALL).definition)["R2"]
+    assert only["nvram_config"] == ("hostname R2\nno ip domain-lookup\nline con 0\n exec-timeout 0 0\n"
+                                    " logging synchronous\nend\n")
+
+
+def test_a_failed_console_line_is_its_step():
+    steps = [console(id="ssh"), console(id="banner", console="configure terminal\n\nbanner motd ^Hi^\nend", timeout=20)]
+    definition = check(lab_with(steps), ALL_IMAGES, ALL).definition
+    deployed = ticket(definition)
+    text = "IOL console command 2 line 3 failed on node R2: % Invalid input detected at '^' marker."
+    output = {"stdout": "R2(config)#banner motd ^Hi^\r\n         ^\r\n% Invalid input detected at '^' marker.\r\n"
+                        "\r\nR2(config)#\x08\x08", "stderr": ""}
+    assert labsetup.may_be_setup(text)
+    assert labsetup.failure(text, definition, output, deployed) == {
+        "step": "banner", "node": "R2", "exit_code": 1,
+        "message": "line 3: % Invalid input detected at '^' marker.",
+        "output": {"stdout": "R2(config)#banner motd ^Hi^\n         ^\n% Invalid input detected at '^' marker.\n"
+                             "\nR2(config)#", "stderr": ""}}
+    timed = labsetup.failure("IOL console command 1 line 3 timed out on node R2 after 60 s: % Generating 2048 bit RSA "
+                             "keys, keys will be non-exportable...", definition, None, deployed)
+    assert timed["step"] == "ssh" and timed["message"].startswith("line 3: timed out after 60 s: % Generating 2048")
+    assert len(timed["message"]) <= labsetup.MESSAGE_CHARS and "output" not in timed
+    login = labsetup.failure("IOL console failed on node R2 before the first command: enable asks for a password",
+                             definition, None, deployed)
+    assert (login["step"], login["message"]) == ("ssh", "enable asks for a password")
+    # A command of the image is no step; nor is another node, a missing ticket or what the slot does not name
+    image = copy.deepcopy(deployed)
+    r2 = next(n for n in image["nodes"] if n["name"] == "R2")
+    r2["provisioning"].insert(0, {"command": "show clock", "timeout_seconds": 20})
+    assert labsetup.failure(text.replace("command 2", "command 1"), definition, None, image) is None
+    assert labsetup.failure(text.replace("command 2", "command 3"), definition, None, image)["step"] == "banner"
+    assert labsetup.failure(text.replace("R2", "R1"), definition, None, deployed) is None
+    assert labsetup.failure(text, definition, None, None) is None
+    assert labsetup.failure(text.replace("command 2", "command 9"), definition, None, deployed) is None
+    for other in ("IOL console showed no prompt on node R2 in 180 s: ", "IOL console could not save the configuration "
+                  "on node R2: % Error", "IOL console did not answer `terminal length 0` on node R2"):
+        assert not labsetup.may_be_setup(other)
+
+
+IOL_LAB = {"format": "gns3lab.lab/2", "title": "Console", "links": [], "segments": [],
+           "nodes": [{"name": "R1", "image": "cisco-iou-l3"}],
+           "setup": [{"id": "ssh", "title": "SSH", "node": "R1", "console": SSH}]}
+IOL_FAILED = {"code": "IOL_CLI_FAILED", "message": (
+    "IOL console command 1 line 3 failed on node R1: % Please define a domain-name first."),
+    "output": {"stdout": "R1(config)#crypto key generate rsa\r\n% Please define a domain-name first.\r\nR1(config)#",
+               "stderr": ""}}
+IOL_ERROR = {"step": "ssh", "node": "R1", "exit_code": 1, "message": "line 3: % Please define a domain-name first.",
+             "output": {"stdout": "R1(config)#crypto key generate rsa\n% Please define a domain-name first.\nR1(config)#",
+                        "stderr": ""}}
+
+
+async def test_the_feature_of_console_steps(tmp_path, dsn):
+    async with make_env(tmp_path, dsn) as env:
+        assert "setup-iol-console" not in (await env.client.get("/api/v1/info")).json()["features"]
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
+        assert "setup-iol-console" in (await env.client.get("/api/v1/info")).json()["features"]
+        r = await env.client.post("/api/v1/labs/validate", json={"lab": IOL_LAB})
+        assert r.status_code == 200, r.text
+
+
+async def test_a_failed_console_step_fails_the_session_with_setup_failed(tmp_path, dsn):
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
+        env.slots[201].fail_next = dict(IOL_FAILED)
+        sid = (await start_def(env, lab=IOL_LAB)).json()["session_id"]
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "failed" and s["error"] == {"code": "SETUP_FAILED", "retryable": False}
+        assert s["setup_error"] == IOL_ERROR
+
+
+async def test_an_authoring_run_with_a_failed_console_step_stays_up_for_its_author(tmp_path, dsn):
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
+        env.slots[201].fail_next = dict(IOL_FAILED)
+        r = await env.client.post("/api/v1/sessions", json={
+            "user_id": 42, "library_lab_id": 12, "options": {"mode": "authoring"}, "lab": IOL_LAB})
+        sid = r.json()["session_id"]
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "running" and s["stage"] == "setup_debug" and s["setup_error"] == IOL_ERROR
+
+
+async def test_a_slot_without_iol_console_refuses_a_lab_with_console_steps(tmp_path, dsn):
+    async with make_env(tmp_path, dsn, images=ALL_IMAGES) as env:
+        for slot in env.slots.values():
+            slot.iol_console = False
+        sid = (await start_def(env, lab=IOL_LAB)).json()["session_id"]
+        await env.run()
+        s = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
+        assert s["status"] == "failed" and s["error"]["code"] == "SLOT_REJECTED" and "iol-console" in s["status_message"]
+        assert (await env.services.store.slot(201))["state"] == "free"  # Nothing wrong with the slot itself
+        # A lab without console steps does not ask
+        sid = (await start_def(env, lab=SESSION_LAB)).json()["session_id"]
+        await env.run()
+        assert (await env.client.get(f"/api/v1/sessions/{sid}")).json()["status"] == "running"
