@@ -1,7 +1,7 @@
 // Checks the modes `seen`, `fog` and `wan` (docs/lab-constructor/README.md §2, §12) without Moodle or a browser: the groups a
 // command uncovers, the node, its interfaces, the cables and the neighbours that the facts uncover, the starting
 // nodes, a device without a console, the filtered facts, the findings that must not name what is hidden, and the mask
-// that only grows; in `wan`, the whole scheme with L1 as it is, no L2 and only the addresses on the cables of the ISP.
+// that only grows; in `wan`, the whole scheme with L1 alone, the MAC addresses and the addresses on the cables of the ISP.
 //
 //   node plugin/devtools/check_reveal.mjs        (Node 22; exit code 1 if a scenario fails)
 import assert from 'node:assert/strict';
@@ -513,7 +513,7 @@ const wanScene = () => {
 };
 const byName = (doc, id) => Object.fromEntries((doc.nodes[id].interfaces || []).map(i => [i.name, i]));
 
-check('wan: a mode without a mask, the whole scheme is drawn; L1 everywhere, L3 on the cables of the ISP, L2 nowhere', () => {
+check('wan: a mode without a mask, the whole scheme is drawn and L1 is the only group', () => {
     assert.ok(rv.MODES.includes('wan'));
     assert.equal(rv.masked('wan'), false);
     assert.equal(rv.masked('fog'), true);
@@ -524,7 +524,7 @@ check('wan: a mode without a mask, the whole scheme is drawn; L1 everywhere, L3 
     assert.deepEqual([...view.links].sort(), model.links.map(l => l.id).sort());
     assert.equal(view.ends.size, model.links.length * 2);
     const groups = Object.fromEntries([...view.groups].map(([id, set]) => [id, [...set].sort()]));
-    assert.deepEqual(groups, {[W]: ['l1', 'l3'], [I]: ['l1', 'l3'], [R2]: ['l1', 'l3'], [S2]: ['l1'], [P]: ['l1']});
+    assert.deepEqual(groups, {[W]: ['l1'], [I]: ['l1'], [R2]: ['l1'], [S2]: ['l1'], [P]: ['l1']});
     assert.equal(rv.drawModel(model, view).nodes.size, model.nodes.size);
     assert.equal(rv.layerModel(model, view).links.length, model.links.length);
 });
@@ -541,10 +541,9 @@ check('wan: L1 stays as it is, the address only on the port toward the ISP and i
     for (const k of ['routes', 'router_id']) {
         assert.equal(doc.nodes[R2][k], undefined, k);
     }
-    // No L2 at all: no VLANs, switchports or MAC table; the ports keep their state.
-    for (const k of ['vlans', 'mac_table']) {
-        assert.equal(doc.nodes[S2][k], undefined, k);
-    }
+    // The MAC table of the switch stays (the student finds their node by it); VLANs and switchports do not.
+    assert.deepEqual(doc.nodes[S2].mac_table.entries, [{mac: '50:5b:3c:0b:00:00', iface: 'Ethernet0/1', vlan: 1}]);
+    assert.equal(doc.nodes[S2].vlans, undefined);
     assert.ok(Object.values(byName(doc, S2)).every(i => !('switchport' in i) && i.admin === 'up' && i.oper === 'up'));
     // A host behind the router: L1 only.
     assert.deepEqual(byName(doc, P).ens3, {name: 'ens3', kind: 'physical', port: {adapter: 0, port: 0},

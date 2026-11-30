@@ -339,12 +339,12 @@ $string['factsview_help'] = 'What the scheme shows the student.
 * **Everything the lab reports** - the scheme shows the state of the devices, the layers and what the student sees in the consoles, as before.
 * **Only what the student\'s commands show** - the scheme is drawn without data; a group of data of a device (ports, VLANs, addresses, routes) appears when the student runs a command that shows it.
 * **Fog** - devices, interfaces and cables are hidden; the student uncovers them with the output of the consoles and by raising interfaces.
-* **Only external addresses** - for labs of remote administration: the whole scheme is shown, with the layer L1 (ports up or down) as usual. L2 is not shown at all, and L3 shows only the addresses on the cables of the provider (ISP): the address of the router the student connects to and the address of the workplace. The consoles add nothing to the scheme.
+* **Only external addresses** - for labs of remote administration: the whole scheme is shown, but L1 is its only layer: ports up or down, the MAC addresses of the ports and the MAC tables of the switches (they tell the student which node they work on). The card of a node on a cable of the provider (ISP) has its address toward the provider: the address of the router the student connects to. There are no layers L2, L3 and L4, and the consoles add nothing to the scheme.
 
 What the student has uncovered is kept per student. The teacher who looks at a student\'s lab sees everything. This is a teaching device, not protection: a curious student can read the topology in the browser tools.';
 $string['factsview_live'] = 'Everything the lab reports (default)';
 $string['factsview_seen'] = 'Only what the student\'s commands show';
-$string['factsview_wan'] = 'Only external addresses: L1 as usual, no L2, on L3 only the addresses toward the provider';
+$string['factsview_wan'] = 'Only external addresses: the layer L1, MAC addresses and the addresses toward the provider';
 $string['failedadmin'] = 'The lab failed to start. Tell your teacher the code: {$a}';
 $string['failedretry'] = 'The lab failed to start. Try starting it again.';
 $string['fit'] = 'Fit';
@@ -781,9 +781,10 @@ $string['ui_mode_panel'] = 'Panel';
 $string['ui_mode_panel_help'] = 'The scheme and the consoles side by side';
 $string['ui_mode_seen_help'] = 'The scheme shows only what your commands in the consoles have uncovered';
 $string['ui_mode_seen_tag'] = 'Explore';
-$string['ui_mode_wan_help'] = 'The scheme shows the ports (L1) and the addresses on the cables of the provider. Find out the rest on the devices';
+$string['ui_mode_wan_help'] = 'The scheme shows only the ports (L1), the MAC addresses and the addresses toward the provider. Find out the rest on the devices';
 $string['ui_mode_wan_tag'] = 'External addresses';
-$string['ui_wan_closed'] = 'The scheme of this lab does not show it: find it out on the devices.';
+$string['ui_wan_address'] = 'Address toward the provider';
+$string['ui_wan_mac_back'] = 'Show the ports';
 $string['ui_mode_windows'] = 'Windows';
 $string['ui_mode_windows_help'] = 'Consoles as windows over the scheme';
 $string['ui_modes'] = 'How to show the consoles';

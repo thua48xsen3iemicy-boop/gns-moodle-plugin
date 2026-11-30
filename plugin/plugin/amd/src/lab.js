@@ -25,7 +25,7 @@
  *
  * The activity chooses what the scheme shows (`factsview`): everything as above (`live`), only what the student's
  * commands uncover (`seen`), a fog that the student's actions lift node by node (`fog`), or the whole topology with L1
- * as it is, no L2 and only the addresses on the cables of the ISP (`wan`, no mask). What is uncovered is kept
+ * alone, the MAC addresses and the addresses on the cables of the ISP (`wan`, no mask). What is uncovered is kept
  * on the server per student (`mod_gns3lab_reveal`, docs/lab-constructor/README.md §2); the page applies it with
  * reveal.js. A teacher who looks at a student's lab sees everything, or, with a switch, what the student sees.
  *
@@ -120,7 +120,8 @@ const UI_KEYS = [
     'ui_mac_table', 'ui_mac_col_mac', 'ui_mac_col_port', 'ui_mac_col_vlan', 'ui_mac_empty', 'ui_mac_truncated', 'ui_mac_note',
     'ui_seen_at', 'ui_seen_mark', 'ui_seen_note',
     'ui_fog_unknown', 'ui_fog_unknown_note', 'ui_fog_unknown_count', 'ui_fog_unexplored', 'ui_fog_found_note',
-    'ui_fog_found_noconsole', 'ui_fog_no_cables', 'ui_as_student', 'ui_as_student_help', 'ui_wan_closed', 'ui_mode_wan_help',
+    'ui_fog_found_noconsole', 'ui_fog_no_cables', 'ui_as_student', 'ui_as_student_help', 'ui_wan_address', 'ui_mode_wan_help',
+    'ui_wan_mac_back',
     'ui_act_iso', 'ui_act_iso_full', 'ui_iso_busy', 'ui_iso_started', 'ui_iso_done', 'ui_iso_partly', 'ui_iso_err_other',
     ...ISO_ERRORS.map(code => 'ui_iso_err_' + code.toLowerCase()),
     ...FACT_ERRORS.map(code => 'ui_facts_err_' + code),

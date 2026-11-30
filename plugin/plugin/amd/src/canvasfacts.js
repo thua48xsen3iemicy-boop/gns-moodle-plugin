@@ -26,14 +26,9 @@ import {fmtFilters, isProvider} from 'mod_gns3lab/model';
 import {linkDirections} from 'mod_gns3lab/canvasmodel';
 
 export const groupOpen = (s, n, layer) => !s.reveal || !!s.reveal.groups.get(n.id)?.has(layer);
-/* The mode `wan` (reveal.js): L2 and most of L3 are not shown at all, they are not waiting to be explored. */
-const isWan = s => s.reveal?.mode === 'wan';
-/* The layer L2 has nothing to show in `wan`: no guess of VLANs from switchports that are not there. */
-export const hiddenL2 = s => isWan(s) && s.layer === 'l2';
-const closedText = s => s.s(isWan(s) ? 'ui_wan_closed' : 'ui_fog_unexplored');
 export const layerHelp = (s, layer) => s.s(layer === 'l4' ? 'ui_canvas_l4' : `ui_canvas_${layer}_help`);
 export const layerIssues = s => {
-    const issues = hiddenL2(s) ? [] : [...(s.der?.[s.layer]?.issues || [])];
+    const issues = [...(s.der?.[s.layer]?.issues || [])];
     s.fx?.nodes.forEach(f => {
         if (f.err) issues.unshift({sev: 'warn', text: (s.model.nodes.get(f.id)?.name || '?') + ': ' + s.s('ui_canvas_collection_error'), go: {kind: 'node', id: f.id}});
     });
@@ -64,15 +59,13 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
         const d = s.der?.l2.domains.find(d => d.id === selected.id);
         if (!d) return null;
         const points = [...d.nodes].map(id => s.model.nodes.get(id)).filter(Boolean);
-        if (isWan(s)) return {kind: 'L2 / ' + t('domain'), title: d.label, heads: [], rows: [], empty: closedText(s), related: [],
-            focus: {cx: points.reduce((sum, n) => sum + n.cx, 0) / Math.max(1, points.length), cy: points.reduce((sum, n) => sum + n.cy, 0) / Math.max(1, points.length)}};
         return {kind: 'L2 / ' + t('domain'), title: d.label, sub: d.where,
             heads: [t('node'), t('interface'), 'IPV4'], rows: memberRows(d.members), related: relatedMembers(d.members), foot: t('subnet_foot'),
             focus: {cx: points.reduce((sum, n) => sum + n.cx, 0) / Math.max(1, points.length), cy: points.reduce((sum, n) => sum + n.cy, 0) / Math.max(1, points.length)}};
     }
     const segment = selected.kind === 'segment' && s.canvas.l2?.segments.find(p => p.id === selected.id);
     if (selected.kind === 'segment' && !segment) return null;
-    if (segment && layer === 'l2' && !isWan(s)) {
+    if (segment && layer === 'l2') {
         const l = segment.link;
         return {kind: 'L2 / ' + t('logical_link'), title: name(l.a.nodeId) + ' ↔ ' + name(l.b.nodeId),
             sub: segment.active && !segment.assumed ? t('passing') : segment.unknown ? t('unknown') : t('blocked'),
@@ -92,9 +85,8 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
             rows: [l.a, l.b].map(e => {
                 const i = endIf(s.fx, e), f = s.fx?.nodes.get(e.nodeId), end = endState(s.der, e);
                 return [name(e.nodeId), port(e), layer === 'l1' ? end?.unknown ? '?' : end?.down ? 'down' : i?.oper || '?'
-                    : layer === 'l2' ? (isWan(s) ? closedText(s) : switchportText(s, i)) : groupOpen(s, s.model.nodes.get(e.nodeId), 'l3')
-                        ? [i, ...(f && i ? f.subs(i.name) : [])].filter(Boolean).flatMap(i => i.ipv4 || []).join(', ')
-                            || (isWan(s) ? closedText(s) : '—') : closedText(s)];
+                    : layer === 'l2' ? switchportText(s, i) : groupOpen(s, s.model.nodes.get(e.nodeId), 'l3')
+                        ? [i, ...(f && i ? f.subs(i.name) : [])].filter(Boolean).flatMap(i => i.ipv4 || []).join(', ') || '—' : s.s('ui_fog_unexplored')];
             }), related: [l.a, l.b].map(e => ({kind: 'node', id: e.nodeId, label: name(e.nodeId)})), messages: state?.why || [],
             foot: t('link_foot'), focus: {cx: (s.model.nodes.get(l.a.nodeId).cx + s.model.nodes.get(l.b.nodeId).cx) / 2,
                 cy: (s.model.nodes.get(l.a.nodeId).cy + s.model.nodes.get(l.b.nodeId).cy) / 2}};
@@ -115,15 +107,16 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
         device: n, focus: v || n, related: [], foot: t('node_foot'), sections: []};
     const guests = s.statusKnown && n.cat === 'hypervisor' && (n.state === 'open' || !s.reveal) && s.guests?.[n.id];
     if (guests) data.sections.push({title: t('guests'), heads: ['ID', t('name'), t('type'), t('state')], rows: guests.items.map(g => [g.vmid, g.name, g.type, g.status])});
-    if (sil || !groupOpen(s, n, layer)) return {...data, rows: [], heads: [], empty: closedText(s)};
+    if (sil || !groupOpen(s, n, layer)) return {...data, rows: [], heads: [], empty: s.s('ui_fog_unexplored')};
     const tree = v && layer === 'l2' && stpSection(s, f, v.vlan);
     if (tree) data.sections.push(tree);
     if (v && layer === 'l2' && panel !== 'mac') return {...data, kind: 'L2 / ' + t('vlan_object'), title: n.name + ' · VLAN ' + v.vlan,
         heads: [t('node'), t('interface'), 'IPV4'], rows: memberRows(v.domain?.members || []),
         empty: t('disconnected'), related: [{kind: 'node', id: n.id, label: t('physical')}], foot: v.domain?.vlans.length > 1 ? t('vlan_mixed') : t('vlan_foot')};
-    if (layer === 'l2' && panel === 'mac') {
+    const wan = s.reveal?.mode === 'wan';
+    if ((layer === 'l2' || wan) && panel === 'mac') {
         const table = macTable(s.model, s.fx, n.id);
-        return {...data, kind: 'L2 / ' + s.s('ui_mac_table'), heads: [s.s('ui_mac_col_mac'), s.s('ui_mac_col_port'), s.s('ui_mac_col_vlan')],
+        return {...data, kind: (wan ? 'L1 / ' : 'L2 / ') + s.s('ui_mac_table'), heads: [s.s('ui_mac_col_mac'), s.s('ui_mac_col_port'), s.s('ui_mac_col_vlan')],
             rows: (table?.rows || []).map(r => Object.assign([r.mac + (r.owner ? ' · ' + r.owner.node : ''), r.iface, r.vlan], {go: r.link ? {kind: 'link', id: r.link} : null})),
             empty: table ? s.s('ui_mac_empty') : t('mac_missing'), foot: table?.truncated ? s.s('ui_mac_truncated') : s.s('ui_mac_note')};
     }
@@ -137,9 +130,19 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
             if (l) data.related.push({kind: 'link', id: l.id, label: i.name});
             const end = endState(s.der, {nodeId: n.id, adapter: i.port.adapter, port: i.port.port});
             const mirrored = !end || end.unknown ? '?' : end.down ? 'down' : 'up';
-            return [i.name, cell(i, 'admin', i.mirror ? mirrored : i.admin || '?'),
+            const row = [i.name, cell(i, 'admin', i.mirror ? mirrored : i.admin || '?'),
                 cell(i, 'oper', i.mirror ? mirrored : end?.unknown ? '?' : end?.down ? 'down' : i.oper || '?')];
+            return wan ? [...row, i.mac || '—'] : row;
         });
+        // `wan` shows L1 alone: the MAC addresses tell the student which node is theirs, and the port on a cable of the
+        // provider has its address (the address of the border router a remote administrator is given).
+        if (wan) {
+            data.heads.push(s.s('ui_mac_col_mac'));
+            const addressed = ints.filter(i => i.ipv4?.length);
+            if (addressed.length) data.sections.push({title: s.s('ui_wan_address'), heads: [t('interface'), 'IPV4'],
+                rows: addressed.map(i => [i.name, i.ipv4.join(', ')])});
+            data.foot = s.s('ui_mode_wan_help');
+        }
     } else if (layer === 'l2') {
         data.heads = [t('port'), t('config'), 'STP'];
         data.rows = ints.filter(i => i.kind !== 'loopback').map(i => [i.name, cell(i, 'switchport', switchportText(s, i)), cell(i, 'stp', stpText(i))]);
@@ -151,12 +154,6 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
         });
     } else {
         data.heads = [t('interface'), 'IPV4', t('state')];
-        // wan: only the interfaces toward the provider carry an address, and no routes or reach are known.
-        if (isWan(s)) {
-            data.rows = ints.filter(i => i.ipv4?.length).map(i => [i.name, i.ipv4.join(', '), i.admin === 'down' ? 'shutdown' : i.oper || '—']);
-            data.foot = s.s('ui_mode_wan_help');
-            return data;
-        }
         data.rows = ints.filter(i => i.ipv4?.length || i.kind === 'physical').map(i => [i.name, cell(i, 'ipv4', (i.ipv4 || []).join(', ') || '—'), cell(i, 'oper', i.admin === 'down' ? 'shutdown' : i.oper || '?')]);
         s.canvas.subnets.filter(x => x.members.some(m => m.nodeId === n.id)).forEach(x => data.related.push({kind: 'subnet', id: x.key, label: x.key}));
         const routes = s.der?.l3.rt?.byNode.get(n.id) || [];

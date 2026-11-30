@@ -40,7 +40,7 @@ class reveal {
     public const FOG = 'fog';
 
     /**
-     * The whole topology with L1 as it is, no L2 and, on L3, only the addresses on the cables of the ISP: a lab of
+     * The whole topology with the layer L1 alone, the MAC addresses and the addresses on the cables of the ISP: a lab of
      * remote administration (docs/lab-constructor/README.md §2.3). No mask: nothing is uncovered.
      */
     public const WAN = 'wan';

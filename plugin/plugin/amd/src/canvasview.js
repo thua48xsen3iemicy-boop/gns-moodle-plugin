@@ -24,7 +24,7 @@
 /* eslint-disable curly, max-len, jsdoc/require-jsdoc, no-eq-null */
 import {svgEl as el, store} from 'mod_gns3lab/dom';
 import {clamp, isHost} from 'mod_gns3lab/model';
-import {factsStatus, hiddenL2, layerHelp, layerIssues} from 'mod_gns3lab/canvasfacts';
+import {factsStatus, layerHelp, layerIssues} from 'mod_gns3lab/canvasfacts';
 import {PILL_H, canvasL2, linkDirections} from 'mod_gns3lab/canvasmodel';
 import {linkOfIf, portStp, reach, stpBlocks, stpRoot, stpShort} from 'mod_gns3lab/facts';
 
@@ -151,7 +151,7 @@ export class CanvasView {
 
     reset() {
         this.rails = [];
-        this.l2 = this.stage.layer === 'l2' && this.stage.der && !hiddenL2(this.stage) ? canvasL2(this.stage) : null;
+        this.l2 = this.stage.layer === 'l2' && this.stage.der ? canvasL2(this.stage) : null;
         this.nodeLayer = null;
         this.subnets = (this.stage.der?.l3.subnets || []).map(x => ({...x, cx: x.x, cy: x.y}));
         this.routeArrows = [];
@@ -601,14 +601,14 @@ export class CanvasView {
         // The HUD is as wide as its content: compact layer buttons, the layer note and the overview/facts controls.
         let natural = 0;
         if (tools) { tools.style.width = 'max-content'; natural = tools.offsetWidth; }
-        const key = [maxW, s.layer, natural, tools ? tools.offsetHeight : 0].join('/');
+        const key = [maxW, s.layer, s.layers.join(), natural, tools ? tools.offsetHeight : 0].join('/');
         if (this.hudKey !== key) {
             this.hudKey = key; hud.textContent = '';
             const bg = el('rect', {x: 14, y: 14, height: 0, rx: 14, class: 'hud-bg'}, hud);
             const text = (cls, x, y, value) => { const t = el('text', {class: cls, x, y}, hud); t.textContent = value; return t; };
             const kicker = text('hud-kicker', 29, 36, s.s('ui_canvas_title'));
             const bw = 36, gap = 6;
-            ['l1', 'l2', 'l3', 'l4'].forEach((layer, i) => {
+            s.layers.forEach((layer, i) => {
                 const g = el('g', {class: 'layer-button' + (s.layer === layer ? ' active' : ''), tabindex: '0', role: 'button',
                     'data-layer': layer, 'aria-label': layerHelp(s, layer), 'aria-pressed': String(s.layer === layer)}, hud);
                 el('rect', {x: 29 + i * (bw + gap), y: 46, width: bw, height: 28, rx: 7}, g);
@@ -669,8 +669,7 @@ export class CanvasView {
     view() {
         const s = this.stage, inv = 1 / s.view.k;
         s.svg.style.setProperty('--node-ring', clamp(s.view.k, .5, 1.1) + 'px');
-        // L2 of `wan` has no scene of its own: the nodes over pale cables, the way L3 draws them.
-        s.svg.dataset.factlayer = hiddenL2(s) ? 'l3' : s.layer;
+        s.svg.dataset.factlayer = s.layer;
         s.svg.querySelectorAll('.pdot').forEach(dot => dot.setAttribute('r', PORT_DOT * inv));
         // A cable is one line until the scheme is zoomed in well; then its two directions with TX and RX.
         s.svg.dataset.duplex = s.view.k >= DUPLEX_K ? 'on' : 'off';
@@ -714,7 +713,6 @@ export class CanvasView {
         let empty = '';
         if (s.layer === 'l4') empty = s.s('ui_canvas_l4');
         else if (s.layer === 'l3' && !this.subnets.length) empty = s.s('ui_canvas_empty_l3');
-        else if (hiddenL2(s)) empty = s.s('ui_wan_closed');
         else if (s.layer === 'l2' && (!this.l2 || (!this.l2.virtuals.size && !this.l2.segments.length))) empty = s.s('ui_canvas_empty_l2');
         s.r('canvasEmpty').textContent = empty; s.r('canvasEmpty').hidden = !empty;
 

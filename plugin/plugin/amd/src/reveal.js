@@ -17,8 +17,9 @@
  * The modes `seen`, `fog` and `wan` of the scheme: what a student has uncovered and what the scheme shows of it
  * (docs/lab-constructor/README.md §2).
  *
- * `wan` keeps no mask: the whole topology is drawn with its layer L1 as in `live`; L2 shows nothing, L3 only the
- * addresses on the cables of the provider (ISP) - the address a remote administrator is given (§2.3).
+ * `wan` keeps no mask: the whole topology is drawn with the layer L1 alone, as in `live`, the MAC addresses (of the ports
+ * and the MAC tables of the switches) and the addresses on the cables of the provider (ISP) - the address a remote
+ * administrator is given (§2.3).
  *
  * Pure functions without DOM access. Everything is computed from the model of the lab (`.gns3`), the merged facts
  * (the deciding facts of the manager with what the student saw in the consoles, `consolefacts.mergeSeen`), the mask of
@@ -95,8 +96,8 @@ const IFACE_FIELDS = {
     routes: ['ospf'],
 };
 
-/** `wan`: fields of a node and of an interface that stay (L1 as it is), and the field of a port on a cable of the provider. */
-const WAN_NODE = ['l1_ports'];
+/** `wan`: fields of a node and of an interface that stay (L1, MAC addresses), and the field of a port on a provider's cable. */
+const WAN_NODE = ['l1_ports', 'mac_table'];
 const WAN_IFACE = ['admin', 'oper', 'mac'];
 const WAN_ADDRESS = ['ipv4'];
 
@@ -558,8 +559,8 @@ export const wanPorts = model => {
 };
 
 /**
- * `wan`: every node, cable and port is drawn. L1 is open everywhere; L3 only on the nodes with a port on a cable of the
- * provider, which show the addresses of those ports alone; L2 nowhere.
+ * `wan`: every node, cable and port is drawn, and the scheme offers L1 alone (stage.layers): its cards carry the MAC
+ * addresses and, on a port on a cable of the provider, its address.
  *
  * @param {object} model model of the lab
  * @param {object|null} doc deciding facts (what the consoles showed is not laid over them in this mode)
@@ -570,7 +571,7 @@ const applyWan = (model, doc) => {
     const states = new Map(), groups = new Map(), links = new Set(), ends = new Set();
     model.nodes.forEach(n => {
         states.set(n.id, 'open');
-        groups.set(n.id, new Set(facing.has(n.id) ? ['l1', 'l3'] : ['l1']));
+        groups.set(n.id, new Set(['l1']));
     });
     model.links.forEach(l => {
         links.add(l.id);
@@ -581,8 +582,8 @@ const applyWan = (model, doc) => {
 };
 
 /**
- * The facts of `wan`: the state of the collection, L1 (the state of the ports, MAC addresses) and the IPv4 addresses of
- * the interfaces on a port of a provider's cable, with their sub-interfaces.
+ * The facts of `wan`: the state of the collection, L1 (the state of the ports, MAC addresses), the MAC tables of the
+ * switches and the IPv4 addresses of the interfaces on a port of a provider's cable, with their sub-interfaces.
  *
  * @param {object|null} doc facts document
  * @param {Map<string, Set<string>>} facing result of wanPorts()

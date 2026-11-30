@@ -1,9 +1,9 @@
 'use strict';
 /**
  * Checks the mode `wan` of the scheme (docs/lab-constructor/README.md §2.3) in Chromium: the whole topology is drawn,
- * L1 works as usual, L2 shows nothing, L3 only the addresses on the cable of the provider (R1 Gi0/0 toward NAT1 in the
- * demo lab), no card has a question mark, the consoles add nothing to the scheme, no mask is read or written, and a
- * teacher sees everything unless the switch "As the student sees it" is on.
+ * L1 is the only layer, its cards carry the MAC addresses, the MAC table of a switch and the address of the port on the
+ * cable of the provider (R1 Gi0/0 toward NAT1 in the demo lab), no card has a question mark, the consoles add nothing to
+ * the scheme, no mask is read or written, and a teacher sees everything unless the switch "As the student sees it" is on.
  *
  *   cd plugin/devtools/ui-harness && npm install && node check_wan.js [--min] [--shots <dir>]
  *
@@ -67,7 +67,6 @@ const [R1, PC1] = ['R1', 'PC1'].map(idOf);
 // The address of R1 toward NAT1 stays; the other addresses of the lab do not.
 const WAN_IP = '192.168.122.10';
 const HIDDEN = ['10.0.12.1', '10.0.23.1', '10.1.10.11', '10.2.20.5'];
-const CLOSED = 'The scheme of this lab does not show it';
 const URL = (query = '') => `${BASE}/index.en.wan.html?fast${MIN ? '&min' : ''}${query}`;
 
 const node = (page, id) => page.locator(`.node[data-node="${id}"]`);
@@ -133,6 +132,24 @@ async function layer(page, layer) {
 }
 
 /**
+ * Makes the stage of the page reachable as window.canvasStage (the way check_canvas.js does).
+ *
+ * @param {Page} page page
+ */
+async function captureStage(page) {
+    await page.evaluate(() => new Promise(resolve => require(['mod_gns3lab/stage'], ({Stage}) => {
+        const original = Stage.prototype.applyView;
+        Stage.prototype.applyView = function(...args) {
+            window.canvasStage = this;
+            return original.apply(this, args);
+        };
+        resolve();
+    })));
+    await page.locator('[data-region="zoomFit"]').click();
+    await page.waitForFunction(() => window.canvasStage);
+}
+
+/**
  * A page with its errors collected.
  *
  * @param {Browser} browser browser
@@ -177,43 +194,50 @@ async function newPage(browser, problems) {
         check('...and every name', NAMES.every(n => names.includes(n)));
         check('the mode is announced in the title bar', (await page.locator('.demo', {hasText: 'External addresses'}).count()) === 1);
 
-        await layer(page, 'l1');
+        await captureStage(page);
+        // Only L1: no other layer button, the keys 2-4 change nothing.
+        await page.locator('[data-region="layerSeg"]:not([hidden])').waitFor({timeout: 5000}).catch(() => null);
+        const buttons = await page.locator('[data-region="layerSeg"] [data-layer]').evaluateAll(list => list.map(e => e.dataset.layer));
+        check('the scheme offers L1 alone', JSON.stringify(buttons) === '["l1"]', JSON.stringify(buttons));
+        await page.locator('[data-region="svg"]').click({position: {x: 5, y: 400}});
+        for (const key of ['2', '3', '4']) {
+            await page.keyboard.press(key);
+        }
+        await sleep(200);
+        check('...the keys 2-4 do not leave it', await page.evaluate(() => window.canvasStage.layer) === 'l1');
         await page.screenshot({path: path.join(SHOTS, 'wan-0-l1.png')});
+        const l1 = await sceneText(page);
+        check('the scheme labels the port of R1 toward the provider with its address', l1.includes('Gi0/0' + WAN_IP));
+        check('...and no other address of the lab', HIDDEN.every(ip => !l1.includes(ip)), HIDDEN.filter(ip => l1.includes(ip)).join());
+
         const pc1l1 = await cardText(page, PC1, 'l1');
-        check('L1 works as usual: the port of PC1 is up, no question mark', /\bup\b/.test(pc1l1) && !pc1l1.includes('?'),
-            JSON.stringify(pc1l1.slice(0, 200)));
+        check('the card of PC1: L1 as usual, a MAC column, no question mark', /\bup\b/.test(pc1l1) && /MAC/.test(pc1l1)
+            && !pc1l1.includes('?'), JSON.stringify(pc1l1.slice(0, 260)));
+        check('...and no tab L2 or L3 in the card', !/\bL2\b|\bL3\b/.test(pc1l1.split('Facts')[0]), JSON.stringify(pc1l1.slice(0, 80)));
         const r1l1 = await cardText(page, R1, 'l1');
-        check('...and on R1', /\bup\b/.test(r1l1) && !r1l1.includes('?'), JSON.stringify(r1l1.slice(0, 200)));
+        check('the card of R1 has its address toward the provider', /Address toward the provider[\s\S]*Gi0\/0\s+192\.168\.122\.10/.test(r1l1)
+            && !r1l1.includes('10.0.12.1') && !r1l1.includes('?'), JSON.stringify(r1l1.slice(0, 400)));
+        const pc1 = await cardText(page, PC1, 'l1');
+        check('PC1 (no cable to the provider) has no address', !pc1.includes('10.1.10.11') && !/Address toward the provider/.test(pc1));
 
-        await layer(page, 'l2');
-        await page.screenshot({path: path.join(SHOTS, 'wan-2-l2.png')});
-        const l2 = await page.locator('[data-region="lyrL2"]').evaluate(e => e.textContent.trim());
-        check('L2 on the scheme: no VLAN, no segment', l2 === '' && (await page.locator('.l2-scene *').count()) === 0, JSON.stringify(l2.slice(0, 200)));
-        check('...but the nodes are there over pale cables', (await page.locator('.node').first().isVisible())
-            && (await page.locator('.ghost-wire').count()) === demo.links.length);
-        const banner = await page.locator('[data-region="canvasEmpty"]').innerText();
-        check('...and it says the scheme does not show it', banner.includes(CLOSED), JSON.stringify(banner));
-        await page.locator('[data-region="overview"]').click();
-        const overview = await page.locator('[data-region="overviewPanel"]').innerText();
-        check('...the overview of L2 has no findings and no VLAN', /0 issues/i.test(overview) && !/VLAN \d/.test(overview),
-            JSON.stringify(overview.slice(0, 200)));
-        await page.locator('[data-region="overview"]').click();
-        const sw1l2 = await cardText(page, idOf('SW1'), 'l2');
-        check('L2 shows nothing: the card of SW1 says so, no question mark, no VLAN',
-            sw1l2.includes(CLOSED) && !sw1l2.includes('?') && !/VLAN \d/.test(sw1l2), JSON.stringify(sw1l2.slice(0, 200)));
-
-        await layer(page, 'l3');
-        const l3 = await sceneText(page);
-        check('L3: the address of R1 toward the provider is on the scheme', l3.includes(WAN_IP), JSON.stringify(l3.slice(0, 200)));
-        check('L3: no other address of the lab is', HIDDEN.every(ip => !l3.includes(ip)), HIDDEN.filter(ip => l3.includes(ip)).join(','));
-        await page.screenshot({path: path.join(SHOTS, 'wan-1-l3.png')});
-
-        const r1 = await cardText(page, R1, 'l3');
-        check('the L3 card of R1 has the address toward the provider only, without routes or reach', r1.includes(WAN_IP)
-            && !r1.includes('10.0.12.1') && !/Gi0\/1/.test(r1) && !/Reach/i.test(r1) && !r1.includes('?'), JSON.stringify(r1.slice(0, 300)));
-        const pc1 = await cardText(page, PC1, 'l3');
-        check('PC1 (no cable to the provider) has no L3 on its card', pc1.includes(CLOSED) && !pc1.includes('10.1.10.11')
-            && !pc1.includes('?'), JSON.stringify(pc1.slice(0, 200)));
+        // The MAC table of a switch: a learned address shows its port and the node it belongs to.
+        await page.evaluate(([sw, pc]) => {
+            const s = window.canvasStage, f = s.fx.nodes.get(sw), host = s.fx.nodes.get(pc);
+            host.ifs[0].mac = '02:00:00:00:01:01';
+            f.macs = {entries: [{mac: '02:00:00:00:01:01', iface: f.ifs[1].name, vlan: 1}], truncated: false};
+        }, [idOf('SW1'), PC1]);
+        await node(page, idOf('SW1')).focus();
+        await page.keyboard.press('ContextMenu');
+        await page.locator('[data-region="radial"] .wedge').nth(1).click();
+        await page.locator('.object-card').waitFor();
+        const toggle = page.locator('.object-card .mac-toggle');
+        check('the L1 card of a switch has the MAC table', (await toggle.count()) === 1);
+        await toggle.click();
+        const table = await page.locator('.object-card').innerText();
+        check('...which shows the learned address, its port and its node', /02:00:00:00:01:01 · PC1/.test(table),
+            JSON.stringify(table.slice(0, 300)));
+        await page.screenshot({path: path.join(SHOTS, 'wan-1-mac.png')});
+        await page.keyboard.press('Escape');
 
         // A command in the console of the workplace adds nothing to the scheme (the harness answers 10.1.10.77).
         await openConsole(page, PC1);
@@ -233,14 +257,18 @@ async function newPage(browser, problems) {
         await teacher.goto(URL('&observer'));
         await teacher.locator(`.node[data-node="${PC1}"]`).waitFor();
         await sleep(800);
+        await captureStage(teacher);
         await layer(teacher, 'l3');
-        check('a teacher sees every address', (await sceneText(teacher)).includes('10.0.12.1'));
+        check('a teacher sees every layer and every address', (await sceneText(teacher)).includes('10.0.12.1'));
         const asStudent = teacher.locator('[data-region="asStudent"]');
         check('...and has the switch "As the student sees it"', await asStudent.isVisible());
         await asStudent.click();
-        const student = await until(async() => !(await sceneText(teacher)).includes('10.0.12.1'), 3000);
-        check('the switch shows what the student sees: the address toward the provider only', !!student
-            && (await sceneText(teacher)).includes(WAN_IP));
+        const student = await until(async() => await teacher.evaluate(() => window.canvasStage.layer) === 'l1'
+            && (await teacher.locator('[data-region="layerSeg"] [data-layer]').count()) === 1, 3000);
+        check('the switch shows what the student sees: L1 alone', !!student);
+        await asStudent.click();
+        check('the switch off: every layer again', !!(await until(async() =>
+            (await teacher.locator('[data-region="layerSeg"] [data-layer]').count()) === 4, 3000)));
         check('...without asking for a mask', !(await calls(teacher)).mod_gns3lab_get_reveal);
         await teacher.close();
 
