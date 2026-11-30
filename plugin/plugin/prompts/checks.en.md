@@ -9,7 +9,8 @@ A check is a script run inside a device of the student's lab; the answer is JSON
 
 ## Format
 
-Answer with one JSON object, no explanations and no Markdown: {"scripts": [ ... ]}. Each item:
+The final answer is one JSON object, no explanations and no Markdown: {"scripts": [ ... ]}. Before it you may ask the
+teacher once — see "How to answer" at the end. Each item:
 
 - "id" — lowercase Latin letters, digits, "-" and "_", up to 32 characters, unique.
 - "title" — what must hold, up to 120 characters ("nginx on SRV1 serves shop.lab"). The student sees it when the check
@@ -30,14 +31,34 @@ Answer with one JSON object, no explanations and no Markdown: {"scripts": [ ... 
   need it too, add "exit": 0. Only stdout is compared (not stderr): \r\n becomes \n, trailing whitespace of the output
   is cut. In "match" ^ and $ are the start and the end of the whole output, not of a line: write (?m) for lines; "."
   does not match a line feed.
-- "group" — "l1", "l2", "addressing", "gateways", "routing" or "host" (default).
-- "class" — how bad a failure is: "critical", "major" (default), "minor", "note".
+- "group" — "l1", "l2", "addressing", "gateways", "routing" or "host" (default); pick it by what is checked (below).
+- "class" — how bad a failure is: "critical", "major" (default), "minor", "note" (how to choose — below).
 - "needs" — ids of scripts above that must pass for this one to run.
 
 Scripts run one by one, top to bottom, in the student's lab as the student left it. A device that is off fails the
 scripts on it.
 
 At most 20 scripts.
+
+## Severity and focus
+
+"class" is how much a failed script lowers the student's mark. The mark counts the failures of each class, together
+with the mistakes the system finds by itself. The teacher sets the thresholds; by default: 5 — no "critical" and no
+"major", at most one "minor"; 4 — no "critical", at most one "major", at most three "minor"; 3 — no "critical", at
+most three "major"; else 2.
+
+- "critical" — without it the task is not done, the goal of the lab is missed (the site does not open, the tunnel is
+  not up). By default one such failure gives 2.
+- "major" — a noticeable mistake: a part of the task is not done or done wrong. By default one gives at most 4.
+- "minor" — carelessness that does not stop the work (a description, a banner, an extra entry). One is forgiven even
+  for 5.
+- "note" — a remark: the student sees it, it does not count in the mark.
+
+The focus is the main groups of the lab ("l2", "routing" and so on). The teacher picks them in the settings; this
+prompt does not show them. A failed script whose "group" is in the focus goes one step up: "note" → "minor" →
+"major" → "critical". So pick "group" by what is checked ("routing" — a route, "addressing" — an address, "host" — a
+service, a file, a program's setting), and choose "class" as for a lab without a focus: the focus raises it by itself.
+The strictness profile of the settings does not apply to scripts.
 
 ## Techniques
 
@@ -90,3 +111,13 @@ If there are scripts already, return the whole new list: keep the fitting ones, 
 ## What to check
 
 [[TASK]]
+
+## How to answer
+
+1. If the task above already says how important each check is, or says "no questions", give the final JSON at once.
+2. Otherwise ask first, without JSON and in one message. List the checks you plan, one line each: what is checked
+   ("title"), on which device, the "class" you suggest and in two or three words why. Ask to confirm or correct the
+   classes. In the same message ask what a script cannot be written without (a site name, an address, a port, a
+   user), if neither the task nor the lab has it. If there are scripts already ("Already there"), ask only about new
+   and changed ones.
+3. When the teacher answers ("ok" — agreed with what you suggested), give the final JSON with their classes.
