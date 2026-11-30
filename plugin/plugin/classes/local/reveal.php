@@ -39,6 +39,12 @@ class reveal {
     /** Nodes, interfaces and links are hidden until the student's actions uncover them. */
     public const FOG = 'fog';
 
+    /**
+     * The whole topology with the layer L1 alone, the MAC addresses and the addresses on the cables of the ISP: a lab of
+     * remote administration (docs/lab-constructor/README.md §2.3). No mask: nothing is uncovered.
+     */
+    public const WAN = 'wan';
+
     /** The node was opened: its console printed something. */
     public const KIND_NODE = 'node';
 
@@ -75,7 +81,7 @@ class reveal {
      * @return string[]
      */
     public static function modes(): array {
-        return [self::LIVE, self::SEEN, self::FOG];
+        return [self::LIVE, self::SEEN, self::FOG, self::WAN];
     }
 
     /**

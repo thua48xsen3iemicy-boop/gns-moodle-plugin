@@ -370,6 +370,11 @@ export class Stage {
      */
     setReveal(view, render = true) {
         this.reveal = view || null;
+        // `wan` offers L1 alone: a layer the mode does not offer gives way to it.
+        if (!this.layers.includes(this.layer)) {
+            this.layer = 'l1';
+            this.sel = null;
+        }
         const base = this.base;
         if (!base) return;
         base.nodes.forEach(n => {
@@ -405,12 +410,21 @@ export class Stage {
     /* ---------------- layers ---------------- */
 
     /**
+     * The layers the scheme offers: L1 alone in the mode `wan` (reveal.js), every layer otherwise.
+     *
+     * @returns {string[]}
+     */
+    get layers() {
+        return this.reveal && this.reveal.mode === 'wan' ? ['l1'] : LAYERS;
+    }
+
+    /**
      * Switches the layer.
      *
      * @param {string} layer l1, l2, l3 or the reserved l4
      */
     setLayer(layer) {
-        if (!LAYERS.includes(layer) || layer === this.layer) return;
+        if (!this.layers.includes(layer) || layer === this.layer) return;
         if (layer === 'l2' || this.layer === 'l2') {
             this.sel = null;
             this.call('closeOverlays');

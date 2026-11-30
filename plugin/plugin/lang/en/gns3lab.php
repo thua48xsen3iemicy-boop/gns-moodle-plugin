@@ -339,10 +339,12 @@ $string['factsview_help'] = 'What the scheme shows the student.
 * **Everything the lab reports** - the scheme shows the state of the devices, the layers and what the student sees in the consoles, as before.
 * **Only what the student\'s commands show** - the scheme is drawn without data; a group of data of a device (ports, VLANs, addresses, routes) appears when the student runs a command that shows it.
 * **Fog** - devices, interfaces and cables are hidden; the student uncovers them with the output of the consoles and by raising interfaces.
+* **Only external addresses** - for labs of remote administration: the whole scheme is shown, but L1 is its only layer: ports up or down and the MAC tables of the switches: the MAC address, the port and the VLAN without the name of the node - the student matches the MAC of their machine with a port and finds out which node they work on. The card of a node on a cable of the provider (ISP) has its address toward the provider: the address of the router the student connects to. There are no layers L2, L3 and L4, no overview and no findings, and the consoles add nothing to the scheme.
 
 What the student has uncovered is kept per student. The teacher who looks at a student\'s lab sees everything. This is a teaching device, not protection: a curious student can read the topology in the browser tools.';
 $string['factsview_live'] = 'Everything the lab reports (default)';
 $string['factsview_seen'] = 'Only what the student\'s commands show';
+$string['factsview_wan'] = 'Only external addresses: the layer L1, the MAC tables of the switches and the addresses toward the provider';
 $string['failedadmin'] = 'The lab failed to start. Tell your teacher the code: {$a}';
 $string['failedretry'] = 'The lab failed to start. Try starting it again.';
 $string['fit'] = 'Fit';
@@ -682,7 +684,7 @@ $string['ui_act_link_zoom'] = 'Zoom to the connection';
 $string['ui_act_zoom'] = 'Closer';
 $string['ui_act_zoom_node'] = 'Zoom to the node';
 $string['ui_as_student'] = 'As the student sees it';
-$string['ui_as_student_help'] = 'Show the scheme the way this student sees it in the explore or fog mode of the activity; otherwise you see everything';
+$string['ui_as_student_help'] = 'Show the scheme the way this student sees it in the explore, fog or external addresses mode of the activity; otherwise you see everything';
 $string['ui_bar_hide'] = 'Hide the bar under the terminal';
 $string['ui_bar_show'] = 'Show the snippets and the font size';
 $string['ui_cat_cloud'] = 'NAT / cloud';
@@ -779,6 +781,10 @@ $string['ui_mode_panel'] = 'Panel';
 $string['ui_mode_panel_help'] = 'The scheme and the consoles side by side';
 $string['ui_mode_seen_help'] = 'The scheme shows only what your commands in the consoles have uncovered';
 $string['ui_mode_seen_tag'] = 'Explore';
+$string['ui_mode_wan_help'] = 'The scheme shows only the ports (L1), the MAC tables of the switches and the addresses toward the provider. Find out the rest on the devices';
+$string['ui_mode_wan_tag'] = 'External addresses';
+$string['ui_wan_address'] = 'Address toward the provider';
+$string['ui_wan_mac_back'] = 'Show the ports';
 $string['ui_mode_windows'] = 'Windows';
 $string['ui_mode_windows_help'] = 'Consoles as windows over the scheme';
 $string['ui_modes'] = 'How to show the consoles';

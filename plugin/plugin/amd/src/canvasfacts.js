@@ -28,6 +28,8 @@ import {linkDirections} from 'mod_gns3lab/canvasmodel';
 export const groupOpen = (s, n, layer) => !s.reveal || !!s.reveal.groups.get(n.id)?.has(layer);
 export const layerHelp = (s, layer) => s.s(layer === 'l4' ? 'ui_canvas_l4' : `ui_canvas_${layer}_help`);
 export const layerIssues = s => {
+    // `wan` gives the student no findings: what is wrong in the lab they find out on the devices.
+    if (s.reveal?.mode === 'wan') return [];
     const issues = [...(s.der?.[s.layer]?.issues || [])];
     s.fx?.nodes.forEach(f => {
         if (f.err) issues.unshift({sev: 'warn', text: (s.model.nodes.get(f.id)?.name || '?') + ': ' + s.s('ui_canvas_collection_error'), go: {kind: 'node', id: f.id}});
@@ -87,7 +89,7 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
                 return [name(e.nodeId), port(e), layer === 'l1' ? end?.unknown ? '?' : end?.down ? 'down' : i?.oper || '?'
                     : layer === 'l2' ? switchportText(s, i) : groupOpen(s, s.model.nodes.get(e.nodeId), 'l3')
                         ? [i, ...(f && i ? f.subs(i.name) : [])].filter(Boolean).flatMap(i => i.ipv4 || []).join(', ') || '—' : s.s('ui_fog_unexplored')];
-            }), related: [l.a, l.b].map(e => ({kind: 'node', id: e.nodeId, label: name(e.nodeId)})), messages: state?.why || [],
+            }), related: [l.a, l.b].map(e => ({kind: 'node', id: e.nodeId, label: name(e.nodeId)})), messages: s.reveal?.mode === 'wan' ? [] : state?.why || [],
             foot: t('link_foot'), focus: {cx: (s.model.nodes.get(l.a.nodeId).cx + s.model.nodes.get(l.b.nodeId).cx) / 2,
                 cy: (s.model.nodes.get(l.a.nodeId).cy + s.model.nodes.get(l.b.nodeId).cy) / 2}};
         if (layer === 'l1') data.directions = linkDirections(l).map(({from, to}) => [name(from.nodeId) + ' ' + port(from), name(to.nodeId) + ' ' + port(to)]);
@@ -113,10 +115,12 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
     if (v && layer === 'l2' && panel !== 'mac') return {...data, kind: 'L2 / ' + t('vlan_object'), title: n.name + ' · VLAN ' + v.vlan,
         heads: [t('node'), t('interface'), 'IPV4'], rows: memberRows(v.domain?.members || []),
         empty: t('disconnected'), related: [{kind: 'node', id: n.id, label: t('physical')}], foot: v.domain?.vlans.length > 1 ? t('vlan_mixed') : t('vlan_foot')};
-    if (layer === 'l2' && panel === 'mac') {
+    const wan = s.reveal?.mode === 'wan';
+    if ((layer === 'l2' || wan) && panel === 'mac') {
         const table = macTable(s.model, s.fx, n.id);
-        return {...data, kind: 'L2 / ' + s.s('ui_mac_table'), heads: [s.s('ui_mac_col_mac'), s.s('ui_mac_col_port'), s.s('ui_mac_col_vlan')],
-            rows: (table?.rows || []).map(r => Object.assign([r.mac + (r.owner ? ' · ' + r.owner.node : ''), r.iface, r.vlan], {go: r.link ? {kind: 'link', id: r.link} : null})),
+        return {...data, kind: (wan ? 'L1 / ' : 'L2 / ') + s.s('ui_mac_table'), heads: [s.s('ui_mac_col_mac'), s.s('ui_mac_col_port'), s.s('ui_mac_col_vlan')],
+            // wan: the student matches the address with their own node; the table does not name it.
+            rows: (table?.rows || []).map(r => Object.assign([r.mac + (r.owner && !wan ? ' · ' + r.owner.node : ''), r.iface, r.vlan], {go: r.link ? {kind: 'link', id: r.link} : null})),
             empty: table ? s.s('ui_mac_empty') : t('mac_missing'), foot: table?.truncated ? s.s('ui_mac_truncated') : s.s('ui_mac_note')};
     }
     if (!ints.length) return {...data, heads: [], rows: [], empty: s.s('ui_facts_never')};
@@ -132,6 +136,14 @@ export const objectData = (s, selected, layer, panel = 'ports') => {
             return [i.name, cell(i, 'admin', i.mirror ? mirrored : i.admin || '?'),
                 cell(i, 'oper', i.mirror ? mirrored : end?.unknown ? '?' : end?.down ? 'down' : i.oper || '?')];
         });
+        // `wan` shows L1 alone; the port on a cable of the provider has its address (the address of the border router a
+        // remote administrator is given).
+        if (wan) {
+            const addressed = ints.filter(i => i.ipv4?.length);
+            if (addressed.length) data.sections.push({title: s.s('ui_wan_address'), heads: [t('interface'), 'IPV4'],
+                rows: addressed.map(i => [i.name, i.ipv4.join(', ')])});
+            data.foot = s.s('ui_mode_wan_help');
+        }
     } else if (layer === 'l2') {
         data.heads = [t('port'), t('config'), 'STP'];
         data.rows = ints.filter(i => i.kind !== 'loopback').map(i => [i.name, cell(i, 'switchport', switchportText(s, i)), cell(i, 'stp', stpText(i))]);

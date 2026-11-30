@@ -601,14 +601,14 @@ export class CanvasView {
         // The HUD is as wide as its content: compact layer buttons, the layer note and the overview/facts controls.
         let natural = 0;
         if (tools) { tools.style.width = 'max-content'; natural = tools.offsetWidth; }
-        const key = [maxW, s.layer, natural, tools ? tools.offsetHeight : 0].join('/');
+        const key = [maxW, s.layer, s.layers.join(), natural, tools ? tools.offsetHeight : 0].join('/');
         if (this.hudKey !== key) {
             this.hudKey = key; hud.textContent = '';
             const bg = el('rect', {x: 14, y: 14, height: 0, rx: 14, class: 'hud-bg'}, hud);
             const text = (cls, x, y, value) => { const t = el('text', {class: cls, x, y}, hud); t.textContent = value; return t; };
             const kicker = text('hud-kicker', 29, 36, s.s('ui_canvas_title'));
             const bw = 36, gap = 6;
-            ['l1', 'l2', 'l3', 'l4'].forEach((layer, i) => {
+            s.layers.forEach((layer, i) => {
                 const g = el('g', {class: 'layer-button' + (s.layer === layer ? ' active' : ''), tabindex: '0', role: 'button',
                     'data-layer': layer, 'aria-label': layerHelp(s, layer), 'aria-pressed': String(s.layer === layer)}, hud);
                 el('rect', {x: 29 + i * (bw + gap), y: 46, width: bw, height: 28, rx: 7}, g);
@@ -704,6 +704,10 @@ export class CanvasView {
         s.r('factStatus').dataset.state = status.state;
         s.r('canvasFacts').textContent = status.text;
         s.r('issueCount').textContent = layerIssues(s).length;
+        // `wan` has no overview of findings: the button and its panel are not there.
+        const wan = s.reveal?.mode === 'wan';
+        s.r('overview').hidden = wan;
+        if (wan && !s.r('overviewPanel').hidden) s.call('closeOverlays');
         // While the page waits for the facts it asked for, the button stays busy (lab.js paintRefresh).
         const refresh = s.r('canvasRefresh');
         refresh.disabled = !s.factsLive || !s.liveDoc || refresh.dataset.state === 'busy';

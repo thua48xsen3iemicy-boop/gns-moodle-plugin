@@ -125,15 +125,19 @@ export class Details {
         const data = objectData(this.stage, this.sel, this.layer, this.panel);
         if (!data) { this.hideCard(); return; }
         this.stage.r('chip').hidden = true;
-        const layers = this.sel.kind === 'subnet' ? ['l3'] : this.sel.kind === 'vlan' ? ['l2'] : ['l1', 'l2', 'l3'];
-        const mac = this.layer === 'l2' && data.device?.cat === 'switch' && groupOpen(this.stage, data.device, 'l2');
+        const layers = (this.sel.kind === 'subnet' ? ['l3'] : this.sel.kind === 'vlan' ? ['l2'] : ['l1', 'l2', 'l3'])
+            .filter(layer => this.stage.layers.includes(layer));
+        // The MAC table of a switch belongs to L2; in `wan`, which shows L1 alone, it comes with L1.
+        const wan = this.stage.reveal?.mode === 'wan';
+        const mac = data.device?.cat === 'switch'
+            && (wan ? this.layer === 'l1' : this.layer === 'l2' && groupOpen(this.stage, data.device, 'l2'));
         const inspections = data.device && this.host.inspections ? this.host.inspections(data.device) : [];
         const canInspect = !!data.device && inspections.length > 0 && this.host.canInspect(data.device);
         const panelId = this.stage.prefix + '-object-facts';
         const markup = `<header><div><span class="kicker">${esc(data.kind.toUpperCase())}</span><h2>${esc(data.title)}</h2><p>${esc(data.sub || '')}</p></div><button class="ib" type="button" data-act="close" aria-label="${esc(this.strings.ui_close)}">×</button></header>`
             + `<div class="object-tabs" role="tablist" aria-label="${esc(this.strings.ui_canvas_card_layers)}">${layers.map(layer => `<button type="button" role="tab" id="${panelId}-${layer}" data-card-layer="${layer}" aria-controls="${panelId}" aria-selected="${layer === this.layer}" tabindex="${layer === this.layer ? 0 : -1}">${layer.toUpperCase()}</button>`).join('')}</div>`
             + `<div class="object-content" id="${panelId}" role="tabpanel" aria-labelledby="${panelId}-${this.layer}" tabindex="0">${this.banner(data.device)}`
-            + (mac ? `<button class="btn mac-toggle" type="button" aria-pressed="${this.panel === 'mac'}">${esc(this.t(this.panel === 'mac' ? 'mac_back' : 'mac_open'))}</button>` : '')
+            + (mac ? `<button class="btn mac-toggle" type="button" aria-pressed="${this.panel === 'mac'}">${esc(this.panel !== 'mac' ? this.t('mac_open') : wan ? this.strings.ui_wan_mac_back : this.t('mac_back'))}</button>` : '')
             + (data.rows?.length ? this.table(data.heads, data.rows) : `<p class="card-empty">${esc(data.empty || this.t('no_layer_data'))}</p>`)
             + (data.directions ? `<h3>${esc(this.t('directions'))}</h3>${this.table(['TX →', '→ RX'], data.directions)}<p class="card-foot">${esc(this.strings.ui_canvas_duplex)}</p>` : '')
             + (data.sections || []).map(x => `<h3>${esc(x.title)}</h3>${this.table(x.heads, x.rows)}`).join('')

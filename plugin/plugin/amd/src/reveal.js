@@ -14,8 +14,12 @@
 // along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * The modes `seen` and `fog` of the scheme: what a student has uncovered and what the scheme shows of it
+ * The modes `seen`, `fog` and `wan` of the scheme: what a student has uncovered and what the scheme shows of it
  * (docs/lab-constructor/README.md §2).
+ *
+ * `wan` keeps no mask: the whole topology is drawn with the layer L1 alone, as in `live`, the MAC tables of the switches
+ * (without the MAC addresses of the nodes: the student matches them) and the addresses on the cables of the provider
+ * (ISP) - the address a remote administrator is given (§2.3).
  *
  * Pure functions without DOM access. Everything is computed from the model of the lab (`.gns3`), the merged facts
  * (the deciding facts of the manager with what the student saw in the consoles, `consolefacts.mergeSeen`), the mask of
@@ -35,9 +39,18 @@
  */
 
 import {addSeen, mergeSeen} from 'mod_gns3lab/consolefacts';
+import {isProvider} from 'mod_gns3lab/model';
 
 /** Modes of the scheme. */
-export const MODES = ['live', 'seen', 'fog'];
+export const MODES = ['live', 'seen', 'fog', 'wan'];
+
+/**
+ * Whether a mode keeps a mask of what the student uncovered (`mod_gns3lab_reveal`).
+ *
+ * @param {string} mode mode of the scheme
+ * @returns {boolean}
+ */
+export const masked = mode => mode === 'seen' || mode === 'fog';
 
 /** Kinds of the items of the mask. */
 export const KINDS = ['node', 'known', 'iface', 'group', 'link'];
@@ -82,6 +95,14 @@ const IFACE_FIELDS = {
     l3: ['ipv4', 'gateway'],
     routes: ['ospf'],
 };
+
+/**
+ * `wan`: fields of a node and of an interface that stay (L1, the MAC tables), and the field of a port on a provider's cable.
+ * The MAC address of an interface does not stay: it would name the owner of every entry of a MAC table.
+ */
+const WAN_NODE = ['l1_ports', 'mac_table'];
+const WAN_IFACE = ['admin', 'oper'];
+const WAN_ADDRESS = ['ipv4'];
 
 /** Fields of a node that come with it in any case: the state of the collection, not data of the device. */
 const NODE_BASE = ['status', 'name', 'collected_at', 'error', 'seen'];
@@ -474,7 +495,10 @@ const shown = state => state === 'known' || state === 'open';
  * @returns {{view: object|null, doc: object|null}} view null for `live`: nothing is filtered
  */
 export const applyReveal = ({mode, model, doc, mask, start = []}) => {
-    if (mode !== 'seen' && mode !== 'fog') {
+    if (mode === 'wan') {
+        return applyWan(model, doc);
+    }
+    if (!masked(mode)) {
         return {view: null, doc};
     }
     const fog = mode === 'fog', ids = fog ? startIds(model, start) : null;
@@ -511,6 +535,97 @@ export const applyReveal = ({mode, model, doc, mask, start = []}) => {
     states.forEach((state, id) => groups.set(id, state === 'open' ? new Set(mask.groups.get(id) || []) : new Set()));
     const view = {mode, states, links, ends, groups};
     return {view, doc: filterDoc(view, doc, mask)};
+};
+
+/**
+ * The ports on the cables of the provider in `wan`: both ends of every cable between a provider (ISP, GNS3 cloud or NAT)
+ * and another node - the neighbours toward the ISP (the border router, the student's workplace) and the ISP itself.
+ *
+ * @param {object} model model of the lab
+ * @returns {Map<string, Set<string>>} node id -> "adapter/port" of its ports on such a cable
+ */
+export const wanPorts = model => {
+    const out = new Map();
+    model.links.forEach(l => {
+        const a = model.nodes.get(l.a.nodeId), b = model.nodes.get(l.b.nodeId);
+        if (!a || !b || isProvider(a) === isProvider(b)) {
+            return;
+        }
+        [l.a, l.b].forEach(e => {
+            if (!out.has(e.nodeId)) {
+                out.set(e.nodeId, new Set());
+            }
+            out.get(e.nodeId).add(e.adapter + '/' + e.port);
+        });
+    });
+    return out;
+};
+
+/**
+ * `wan`: every node, cable and port is drawn, and the scheme offers L1 alone (stage.layers): its cards carry the MAC
+ * tables of the switches and, on a port on a cable of the provider, its address.
+ *
+ * @param {object} model model of the lab
+ * @param {object|null} doc deciding facts (what the consoles showed is not laid over them in this mode)
+ * @returns {{view: object, doc: object|null}}
+ */
+const applyWan = (model, doc) => {
+    const facing = wanPorts(model);
+    const states = new Map(), groups = new Map(), links = new Set(), ends = new Set();
+    model.nodes.forEach(n => {
+        states.set(n.id, 'open');
+        groups.set(n.id, new Set(['l1']));
+    });
+    model.links.forEach(l => {
+        links.add(l.id);
+        ends.add(endKey(l.a));
+        ends.add(endKey(l.b));
+    });
+    return {view: {mode: 'wan', states, links, ends, groups}, doc: wanDoc(doc, facing)};
+};
+
+/**
+ * The facts of `wan`: the state of the collection, L1 (the state of the ports), the MAC tables of the switches and the
+ * IPv4 addresses of the interfaces on a port of a provider's cable, with their sub-interfaces.
+ *
+ * @param {object|null} doc facts document
+ * @param {Map<string, Set<string>>} facing result of wanPorts()
+ * @returns {object|null} a new document
+ */
+const wanDoc = (doc, facing) => {
+    if (!doc || !doc.nodes) {
+        return doc;
+    }
+    const nodes = {};
+    Object.entries(doc.nodes).forEach(([id, src]) => {
+        if (!src || typeof src !== 'object') {
+            return;
+        }
+        const out = {};
+        pick(src, NODE_BASE.filter(k => k !== 'seen'), out);
+        pick(src, WAN_NODE, out);
+        if (Array.isArray(src.interfaces)) {
+            const list = src.interfaces.filter(i => i && typeof i === 'object');
+            const ports = facing.get(id) || new Set();
+            const wan = new Set(list.filter(i => i.port && ports.has(i.port.adapter + '/' + i.port.port)).map(i => i.name));
+            list.forEach(i => {
+                if (i.parent && wan.has(i.parent)) {
+                    wan.add(i.name);
+                }
+            });
+            out.interfaces = list.map(i => {
+                const copy = {};
+                pick(i, IDENTITY.filter(k => k !== 'seen'), copy);
+                pick(i, WAN_IFACE, copy);
+                if (wan.has(i.name)) {
+                    pick(i, WAN_ADDRESS, copy);
+                }
+                return copy;
+            });
+        }
+        nodes[id] = out;
+    });
+    return {...doc, nodes};
 };
 
 /**

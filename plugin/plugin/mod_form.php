@@ -74,6 +74,7 @@ class mod_gns3lab_mod_form extends moodleform_mod {
             \mod_gns3lab\local\reveal::LIVE => get_string('factsview_live', 'gns3lab'),
             \mod_gns3lab\local\reveal::SEEN => get_string('factsview_seen', 'gns3lab'),
             \mod_gns3lab\local\reveal::FOG => get_string('factsview_fog', 'gns3lab'),
+            \mod_gns3lab\local\reveal::WAN => get_string('factsview_wan', 'gns3lab'),
         ]);
         $mform->setDefault('factsview', \mod_gns3lab\local\reveal::LIVE);
         $mform->addHelpButton('factsview', 'factsview', 'gns3lab');
