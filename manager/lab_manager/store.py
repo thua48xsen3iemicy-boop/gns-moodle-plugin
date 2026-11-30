@@ -140,7 +140,7 @@ class Store:
     # ------------------------------------------------------------------ sessions
     async def create_session(self, *, site, user_id, instance_id, course_id, lab_ref, max_duration,
                              student_key, resources, lab_def=None, definition=None, ticket_factory=None, mode=None, library_lab_id=None,
-                             busy_cpus=0, checks=None, checks_def=None, checks_error=None):
+                             busy_cpus=0, checks=None, checks_def=None, checks_error=None, vars_factory=None):
         """Returns (session, created). Idempotent: an existing live session is returned as is.
 
         busy_cpus: CPUs the lab's nodes keep busy all the time (images.busy_cpus), counted from the current image
@@ -149,6 +149,10 @@ class Store:
 
         The lab is either lab_ref (catalog) or lab_def with its normalized definition (Moodle).
         Every session of a workspace runs its one GNS3 project (same project_id, on any slot).
+
+        ticket_factory(project_id, project_name, values) builds the ticket of a project that has none yet. vars_factory()
+        draws the values of the lab (`vars`, labvars.py) for such a project, before its ticket: they stay with the
+        workspace, so a resumed project (and one rebuilt before it ever ran) keeps them; a new workspace draws anew.
         """
         lab_key = lab_ref or lab_def
         label = lab_ref or "lab-" + lab_def.removeprefix("sha256:")[:8]  # Start of project names
@@ -195,8 +199,14 @@ class Store:
                         ws = await self._rebuild_unprovisioned(conn, ws)
                     snapshot = ws["resource_snapshot"] or resources
                     ticket = ws["ticket"]
+                    values = ws["vars"]
+                    if ticket is None and values is None and vars_factory is not None:
+                        values = vars_factory()
+                        if values:
+                            await conn.execute("UPDATE workspaces SET vars = %s WHERE id = %s",
+                                               (Jsonb(values), ws["id"]))
                     if ticket is None and ticket_factory is not None:
-                        ticket = ticket_factory(str(ws["project_id"]), ws["project_name"])
+                        ticket = ticket_factory(str(ws["project_id"]), ws["project_name"], values)
                     await conn.execute("UPDATE workspaces SET resource_snapshot = %s, ticket = %s WHERE id = %s",
                                        (Jsonb(snapshot) if snapshot else None,
                                         Jsonb(ticket) if ticket else None, ws["id"]))
@@ -314,6 +324,13 @@ class Store:
             else:
                 cur = await conn.execute("SELECT * FROM sessions WHERE id = %s AND site = %s", (sid, site))
             return await cur.fetchone()
+
+    async def workspace_vars(self, wid):
+        """The values of the workspace's project (`vars` of its lab, labvars.py), None when it has none."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT vars FROM workspaces WHERE id = %s", (wid,))
+            row = await cur.fetchone()
+            return row["vars"] if row else None
 
     async def workspace(self, wid):
         async with self.pool.connection() as conn:

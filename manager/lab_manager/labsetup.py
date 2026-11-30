@@ -25,7 +25,7 @@ provisioning commands of the node in the ticket: the console steps are the last 
 
 import re
 
-from . import iosconfig
+from . import iosconfig, labvars
 from . import scripts as scripts_mod
 
 FIELDS = {"id", "title", "node", "run", "config", "console", "shell", "timeout"}
@@ -51,6 +51,8 @@ MAX_CONSOLE_LINE = 250  # Characters of a line of `console`: the slot sets `term
 CONSOLE_NODE_SECONDS = 240
 # `reload` (and its abbreviations from `rel`) would restart IOS in the middle of the slot's exchange.
 RELOAD_RE = re.compile(r"^\s*(?:do\s+)?rel(?:o(?:a(?:d)?)?)?(?:\s|$)", re.I | re.M)
+# A line of `console` that starts with a value of the lab ({{var.<name>}}, also after `do`).
+VALUE_FIRST_RE = re.compile(r"^\s*(?:do\s+)?\{\{\s*var\b", re.I | re.M)
 # The error of the slot for a console step (slot 0.33.0, CONTRACTS 4.2).
 IOL_RE = re.compile(r"IOL console (?:command (\d{1,4}) line (\d{1,5}) (failed|timed out)|(failed)) on node "
                     r"([A-Za-z0-9][A-Za-z0-9_.-]*)( before the first command)?(?: after (\d{1,4}) s)?: (.*)")
@@ -109,12 +111,14 @@ def step_nodes(nodes, images: dict) -> dict:
     return out
 
 
-def check(raw, *, nodes: dict, known: set, problem) -> list:
+def check(raw, *, nodes: dict, known: set, problem, specs: dict | None = None, declared=frozenset()) -> list:
     """Validate and normalize `setup`. Reports through problem(path, code, message); returns the steps.
 
     nodes: step_nodes() of the sound nodes; known: the names of every node sent (a node with its own problem is
-    reported there, not again here).
+    reported there, not again here). specs: the sound values of the lab (labvars.check), declared: the names of every
+    value sent (one with its own problem is reported there). A step takes them as {{var.<name>}} (labvars.py).
     """
+    specs = specs or {}
     if not isinstance(raw, list):
         problem("setup", "bad_type", "list")
         return []
@@ -154,10 +158,15 @@ def check(raw, *, nodes: dict, known: set, problem) -> list:
             bad("title", "out_of_range", f"1..{MAX_TITLE} characters")
         node = item.get("node")
         info = None
+        var = labvars.node_var(node)
         if node is None:
             bad("node", "required")
         elif not isinstance(node, str):
             bad("node", "bad_type", "node name")
+        elif var is not None:
+            info = node_of_value(var, specs, declared, nodes, bad)
+            if info is None:
+                ok = False
         elif node not in known:
             bad("node", "unknown_node", node[:80])
         elif node not in nodes:
@@ -169,21 +178,38 @@ def check(raw, *, nodes: dict, known: set, problem) -> list:
             info = nodes[node]
         if info is None:
             continue
+
+        def references(field, text):
+            """{{var.<name>}} of a text: each must name a value of the lab."""
+            nonlocal ok
+            for loose in labvars.bad_placeholders(text):
+                bad(field, "unknown_reference", f"{loose[:80]}: a value is {{{{var.<name>}}}}, the name of a-z, 0-9, _")
+            for name in labvars.names_in(text):
+                if name in declared and name not in specs:
+                    ok = False  # The value has its own problem
+                elif name not in specs:
+                    bad(field, "unknown_reference", f"{{{{var.{name}}}}}: the lab has no such value")
+
         entry = {"id": sid, "title": title.strip() if isinstance(title, str) else title, "node": node}
         if info["kind"] == "run":
             for key in sorted(set(item) & (FIELDS - RUN_FIELDS)):
                 bad(key, "unknown_field", f"{node} takes `run`")
             run = item.get("run")
+            shell = item.get("shell")
+            # A value in `run` is quoted for the shell of the step: its size counts the longest value quoted so.
+            quote = scripts_mod.QUOTES[shell if shell in STAGE1_SHELLS else info["family"] or "sh"]
             if run is None:
                 bad("run", "required")
             elif not isinstance(run, str) or not run.strip():
                 bad("run", "bad_type", "non-empty string")
-            elif len(run.encode()) > MAX_RUN_BYTES:
-                bad("run", "too_large", f"at most {MAX_RUN_BYTES} bytes")
-            elif len(wrap({"run": run, "id": "x" * 32}, "sh")) > MAX_COMMAND:
+            elif len(labvars.worst(run, specs, quote).encode()) > MAX_RUN_BYTES:
+                bad("run", "too_large", f"at most {MAX_RUN_BYTES} bytes"
+                    + (", each {{var.<name>}} counted as its longest value quoted" if labvars.names_in(run) else ""))
+            elif len(wrap({"run": labvars.worst(run, specs, quote), "id": "x" * 32}, "sh")) > MAX_COMMAND:
                 # Only a step with all the one-letter lines G..Z takes a longer end of the here-document (eof_of()).
                 bad("run", "too_large", f"at most {MAX_RUN_BYTES} bytes with the wrapper of the step")
-            shell = item.get("shell")
+            if isinstance(run, str):
+                references("run", run)
             if shell is not None:
                 if shell not in SHELLS:
                     bad("shell", "out_of_range", ", ".join(SHELLS))
@@ -206,20 +232,27 @@ def check(raw, *, nodes: dict, known: set, problem) -> list:
                 bad(key, "unknown_field", "a step has `config` or `console`, not both" if key == "config"
                     else f"{node} takes `config` or `console`")
             console = item["console"]
+            # The sizes count each {{var.<name>}} as its longest value (a value has no `?` and no line feed).
+            longest = labvars.worst(console, specs) if isinstance(console, str) else console
             if not isinstance(console, str) or not console.strip():
                 bad("console", "bad_type", "non-empty string")
             elif not CONFIG_RE.fullmatch(console):
                 bad("console", "bad_format", "printable ASCII lines")
-            elif len(console) > MAX_CONSOLE:
+            elif len(longest) > MAX_CONSOLE:
                 bad("console", "too_large", f"at most {MAX_CONSOLE} characters")
             else:
-                long = next((n for n, line in enumerate(console.split("\n"), 1) if len(line) > MAX_CONSOLE_LINE), None)
+                long = next((n for n, line in enumerate(longest.split("\n"), 1) if len(line) > MAX_CONSOLE_LINE), None)
                 if long is not None:
                     bad("console", "too_large", f"line {long}: at most {MAX_CONSOLE_LINE} characters")
                 elif "?" in console:
                     bad("console", "bad_format", "no '?': IOS shows the help for it")
                 elif RELOAD_RE.search(console):
                     bad("console", "bad_format", "no reload")
+                elif VALUE_FIRST_RE.search(console):
+                    # A value is an argument: a line that starts with one could be a command (`reload`)
+                    bad("console", "bad_format", "a line starts with a command, not with {{var.<name>}}")
+            if isinstance(console, str):
+                references("console", console)
             timeout = item.get("timeout", DEFAULT_TIMEOUT)
             if not is_int(timeout):
                 bad("timeout", "bad_type", "integer")
@@ -239,12 +272,43 @@ def check(raw, *, nodes: dict, known: set, problem) -> list:
                 bad("config", "bad_type", "non-empty string")
             elif not CONFIG_RE.fullmatch(config):
                 bad("config", "bad_format", "printable ASCII lines")
+            if isinstance(config, str):
+                references("config", config)
             entry["config"] = config
         if ok:
             out.append(entry)
     if total > MAX_TOTAL_TIMEOUT:
         problem("setup", "out_of_range", f"the timeouts add up to {total} s, at most {MAX_TOTAL_TIMEOUT}")
     return out
+
+
+def node_of_value(var: str, specs: dict, declared, nodes: dict, bad):
+    """What a step on `{{var.<name>}}` is made of (step_nodes() of a node), when the value is of type `node` and every
+    node it may land on takes the same kind of step in the same shell; else None (the problem reported through bad)."""
+    ref = labvars.PLACEHOLDER % var
+    spec = specs.get(var)
+    if spec is None:
+        if var not in declared:
+            bad("node", "unknown_reference", f"{ref}: the lab has no such value")
+        return None
+    if spec["type"] != "node":
+        bad("node", "bad_type", f"{ref} is a value of type {spec['type']}, a step takes one of type node")
+        return None
+    if any(name not in nodes for name in spec["from"]):
+        return None  # A node with its own problem
+    takes = [(name, nodes[name]) for name in spec["from"]]
+    none = [name for name, info in takes if info["kind"] is None]
+    if none:
+        bad("node", "setup_node_unsupported", f"{none[0]} of {ref} takes no step: a QEMU node with a guest agent (not "
+                                              "the Internet node), an IOL or a VPCS node")
+        return None
+    if len({(info["kind"], info["family"]) for _, info in takes}) > 1:
+        bad("node", "setup_node_unsupported",
+            f"every node of {ref} must take the same step in the same shell: "
+            + ", ".join(f"{name} {info['kind']}" + (f"/{info['family']}" if info["family"] else "")
+                        for name, info in takes))
+        return None
+    return takes[0][1]
 
 
 def shell_of(step: dict, family) -> str:
@@ -425,4 +489,5 @@ def prompt_fingerprint() -> dict:
             "limits": {"steps": MAX_STEPS, "title": MAX_TITLE, "run_bytes": MAX_RUN_BYTES,
                        "timeout": MAX_TIMEOUT, "timeout_default": DEFAULT_TIMEOUT,
                        "timeout_total": MAX_TOTAL_TIMEOUT, "ios_config": MAX_IOS_CONFIG,
-                       "vpcs_script": MAX_VPCS_SCRIPT, "console": MAX_CONSOLE, "console_line": MAX_CONSOLE_LINE}}
+                       "vpcs_script": MAX_VPCS_SCRIPT, "console": MAX_CONSOLE, "console_line": MAX_CONSOLE_LINE},
+            "vars": labvars.prompt_fingerprint()}

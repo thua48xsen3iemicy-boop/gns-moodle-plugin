@@ -144,14 +144,17 @@ def prompt_fingerprint() -> dict:
             "limits": {"scripts": scripts_mod.MAX_SCRIPTS, "run_bytes": scripts_mod.MAX_RUN_BYTES,
                        "timeout": scripts_mod.MAX_TIMEOUT, "timeout_default": scripts_mod.DEFAULT_TIMEOUT,
                        "timeout_total": scripts_mod.MAX_TOTAL_TIMEOUT, "pattern": scripts_mod.MAX_PATTERN,
-                       "strings": scripts_mod.MAX_STRINGS, "capture_bytes": scripts_mod.MAX_CAPTURE}}
+                       "strings": scripts_mod.MAX_STRINGS, "capture_bytes": scripts_mod.MAX_CAPTURE},
+            "lab_values": "{{%s.<name>}}" % scripts_mod.VAR_ID}
 
 
-def check_definition(raw, node_names: set, prefix="checks", script_nodes: dict | None = None):
+def check_definition(raw, node_names: set, prefix="checks", script_nodes: dict | None = None,
+                     var_names=frozenset()):
     """Validate and normalize a `gns3lab.checks/1` document. Returns (normalized, problems).
 
     problems: [{"path", "code", "message"}], paths below `prefix`. Unknown fields at any level are refused.
     script_nodes: node name -> {"ok", "family"} for the nodes a script may run on (scripts.check); None skips that.
+    var_names: the values of the lab (`vars`, labvars.py) a script may take as {{var.<name>}}.
     """
     problems = []
 
@@ -382,7 +385,7 @@ def check_definition(raw, node_names: set, prefix="checks", script_nodes: dict |
                 out["rules"] = norm
 
     if "scripts" in raw:
-        items = scripts_mod.check(raw["scripts"], node_names, script_nodes, problem)
+        items = scripts_mod.check(raw["scripts"], node_names, script_nodes, problem, var_names)
         if items:
             out["scripts"] = items
     return (None if problems else out), problems
