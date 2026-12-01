@@ -49,7 +49,8 @@ export const STRING_KEYS = [
     'failedretry', 'failedadmin', 'stopconfirmtitle', 'stopconfirm', 'stopconfirmkept', 'conflictlink',
     'maintenanceannounced', 'maintenanceactive', 'maintenancenote', 'slotvmid', 'failed_setup', 'setupfailed_detail',
     'setupfailed_nomessage', 'setupdebug_detail', 'setupdebug_nomessage', 'setupoutput', 'setupoutput_title',
-    'setupoutput_note', 'setupoutput_close', 'labvars', 'labvars_help',
+    'setupoutput_note', 'setupoutput_close',
+    'labvars', 'labvars_help',
     ...STAGES.map(stage => 'stage_' + stage),
 ];
 
