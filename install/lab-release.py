@@ -334,7 +334,7 @@ def slot_identity(root, entries):
     nested = read_json(Path(root) / "slot/release.json")
     require(isinstance(nested, dict) and set(nested) == {"version", "build_id", "files"},
             "Unsupported Slot manifest")
-    require(nested["version"] == "0.32.1" and isinstance(nested["build_id"], str)
+    require(nested["version"] == "0.33.0" and isinstance(nested["build_id"], str)
             and nested["build_id"] and isinstance(nested["files"], dict)
             and SLOT_REQUIRED <= nested["files"].keys(), "Incomplete Slot identity")
     require(nested["files"] == slot_projection(entries), "Nested Slot manifest disagrees with payload")
@@ -590,6 +590,7 @@ SOURCE_FILES = (
     'manager/lab_manager/labdef.py',
     'manager/lab_manager/labs.py',
     'manager/lab_manager/labsetup.py',
+    'manager/lab_manager/labvars.py',
     'manager/lab_manager/maintenance.py',
     'manager/lab_manager/migrations/001_init.sql',
     'manager/lab_manager/migrations/002_session_progress.sql',
@@ -608,6 +609,7 @@ SOURCE_FILES = (
     'manager/lab_manager/migrations/015_check_run_scripts.sql',
     'manager/lab_manager/migrations/016_forecast.sql',
     'manager/lab_manager/migrations/017_activity_checks.sql',
+    'manager/lab_manager/migrations/018_workspace_vars.sql',
     'manager/lab_manager/migrations/__init__.py',
     'manager/lab_manager/orchestrator.py',
     'manager/lab_manager/netconfig.py',
@@ -654,6 +656,7 @@ SOURCE_FILES = (
     'manager/tests/test_qemu_adapter_type.py',
     'manager/tests/test_lab_definitions.py',
     'manager/tests/test_lab_setup.py',
+    'manager/tests/test_lab_vars.py',
     'manager/tests/test_labdef.py',
     'manager/tests/test_labs.py',
     'manager/tests/test_maintenance.py',
@@ -669,6 +672,7 @@ SOURCE_FILES = (
     'manager/tests/test_storage.py',
     'manager/tests/test_store.py',
     'manager/tests/test_uplink.py',
+    'manager/tests/test_vars_example.py',
     'manager/tests/test_vnc.py',
     'slot/AGENTS.md',
     'slot/CLAUDE.md',
@@ -711,6 +715,7 @@ SOURCE_FILES = (
     'slot/tests/test_facts.py',
     'slot/tests/test_fencing.py',
     'slot/tests/test_fixed_mount.py',
+    'slot/tests/test_iol_cli.py',
     'slot/tests/test_iol_nvram.py',
     'slot/tests/test_disks.py',
     'slot/tests/test_iso.py',

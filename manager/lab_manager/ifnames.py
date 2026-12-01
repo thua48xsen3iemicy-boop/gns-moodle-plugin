@@ -122,16 +122,8 @@ carry() {
     fi
   done
 }
-# The guest may still be asking DHCP for the interface it booted with (ifup@<if> of allow-hotplug; without a server
-# dhclient tries for minutes and writes no pid file until it has a lease). That ifup holds the interface's lock, and
-# ifdown would wait for it past the time of the command: stop the unit and the dhclient of the interface first.
-t() { if has timeout; then timeout -k 5 20 "$@"; else "$@"; fi; }
-nodhcp() {
-  for c in /proc/[0-9]*/cmdline; do
-    l=$(tr '\0' ' ' < "$c" 2>/dev/null) || continue
-    case $l in dhclient*" $1 "|*/dhclient*" $1 ") c=${c#/proc/}; kill "${c%/cmdline}" 2>/dev/null || true;; esac
-  done
-}
+# The guest may still be asking DHCP for the interface it booted with: stop the unit and the dhclient of the
+# interface before ifdown (t and nodhcp: netconfig.DHCP_STOP).
 quiet() {
   if has systemctl; then t systemctl stop "ifup@$1.service" >/dev/null 2>&1 || true; fi
   nodhcp "$1"
@@ -185,7 +177,7 @@ def script(mechanism: str, adapters: dict[int, str]) -> str:
     parts = [netconfig.PRELUDE,
              f'if ! {{ {netconfig.CHECKS[mechanism]}; }}; then '
              f'die "net_config mismatch: declared {mechanism}, found $found"; fi\n',
-             netconfig.FIND, BODY]
+             netconfig.FIND, netconfig.DHCP_STOP, BODY]
     for adapter in sorted(adapters):
         name = adapters[adapter]
         if not (name == MAC_NAME or NAME_RE.fullmatch(name)) or not 0 <= int(adapter) < 16:

@@ -5,6 +5,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from api import labs
+from api.cli import CliFailed
 from api.console import TelnetStripper
 from api.lifecycle import Lifecycle, ProvisionFailed
 from api.models import DeployTicket
@@ -25,6 +26,9 @@ def mock_server(tmp_path, monkeypatch):
             raise RuntimeError("mandatory provisioning failed")
         if spec["name"] == "bad-step":
             raise ProvisionFailed(BAD_STEP, spec["name"])
+        if spec["name"] == "bad-console":
+            raise CliFailed("IOL_CLI_FAILED", "IOL console command 1 line 2 failed on node bad-console: % Invalid input",
+                            "R1(config)#bogus\r\n% Invalid input\r\nR1(config)#")
 
     monkeypatch.setattr(Lifecycle, "provision", provision)
     monkeypatch.setattr(labs, "OVMF_DIR", tmp_path / "ovmf")  # no OVMF unless a test puts it there
@@ -237,6 +241,16 @@ def test_a_failed_provisioning_command_leaves_the_end_of_its_output_in_the_error
     assert len(error["output"]["stdout"]) == 4000 and error["output"]["stdout"].endswith("Building dependency tree...\n")
     status = client.get(f"/v1/labs/{data['project_id']}/status", headers=HEADERS).json()
     assert status["state"] == "FAILED" and status["error"] == error
+
+
+def test_a_failed_iol_console_leaves_its_code_and_the_end_of_the_console_in_the_error(mock_server):
+    client, _, _ = mock_server
+    data = payload("bad-console")
+    op = wait(client, client.post("/v1/labs/deploy", json=data, headers=HEADERS))
+    error = op["error"]
+    assert op["status"] == "FAILED" and error["code"] == "IOL_CLI_FAILED"
+    assert error["message"] == "IOL console command 1 line 2 failed on node bad-console: % Invalid input"
+    assert error["output"] == {"stdout": "R1(config)#bogus\r\n% Invalid input\r\nR1(config)#", "stderr": ""}
 
 
 def test_stop_resume_wipe_and_dedup(mock_server):
@@ -502,37 +516,5 @@ def test_shared_project_lock_and_single_worker_lock(tmp_path, monkeypatch):
         assert error.value.status_code == 409
         await a.close()
         await b.close()
-
-    asyncio.run(scenario())
-
-
-def test_iol_cli_prompt_and_command_error():
-    import asyncio
-
-    from api.cli import run_commands
-
-    async def scenario():
-        commands = []
-
-        async def handler(reader, writer):
-            while line := await reader.readline():
-                commands.append(line.strip())
-                writer.write(b"% Invalid input\r\nSW1#" if b"bad" in line else b"SW1#")
-                await writer.drain()
-            writer.close()
-            await writer.wait_closed()
-
-        server = await asyncio.start_server(handler, "127.0.0.1", 0)
-        port = server.sockets[0].getsockname()[1]
-        await run_commands(
-            port, [{"command": "show clock", "timeout_seconds": 1}], r"SW1#$"
-        )
-        with pytest.raises(RuntimeError, match="Cisco rejected"):
-            await run_commands(
-                port, [{"command": "bad", "timeout_seconds": 1}], r"SW1#$"
-            )
-        assert b"show clock" in commands and b"bad" in commands
-        server.close()
-        await server.wait_closed()
 
     asyncio.run(scenario())

@@ -7,6 +7,9 @@ a teacher's pattern must not be able to hang the manager.
 A script may lean on earlier ones (docs/autochecks/README.md §7.7): `needs` names scripts that must pass first, and
 `{{<id>.<group>}}` takes the named group `(?P<group>...)` of an earlier script's `expect.match`. In `run` the value is
 quoted for the script's shell, so whatever a student's guest printed stays one plain argument.
+
+`{{var.<name>}}` takes a value of the lab drawn for the student's project (`vars`, labvars.py): the same placeholder
+with the reserved id `var`, quoted in `run` and taken as literal text in `expect` like a captured value.
 """
 
 import re
@@ -41,6 +44,7 @@ REF_RE = re.compile(r"\{\{([a-z0-9][a-z0-9_-]{0,31})\.([A-Za-z_][A-Za-z0-9_]{0,3
 MAX_CAPTURE = 256  # UTF-8 bytes of a captured value
 QUOTED_MAX = 4 * MAX_CAPTURE + 2  # The longest a value gets once quoted: sh turns ' into '\''
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+VAR_ID = "var"  # {{var.<name>}}: a value of the lab (labvars.py), not of a script; no script has this id
 
 _OPTIONS = re2.Options()
 _OPTIONS.log_errors = False  # A bad pattern is a validation problem, not a line in the manager's log
@@ -101,7 +105,8 @@ QUOTES = {"sh": quote_sh, "powershell": quote_powershell, "routeros": quote_rout
 
 
 def refs_of(script: dict) -> list:
-    """The (script id, group) pairs a normalized script takes, in order of appearance, without repeats."""
+    """The (script id, group) pairs a normalized script takes, in order of appearance, without repeats (with the
+    values of the lab: id `var`)."""
     expect = script.get("expect") or {}
     texts = [script.get("run") or "", expect.get("match") or ""]
     texts += list(expect.get("contains", ())) + list(expect.get("not_contains", ()))
@@ -110,17 +115,18 @@ def refs_of(script: dict) -> list:
 
 def needs_of(script: dict) -> list:
     """The scripts that must pass before this one: `needs` and every script whose value it takes."""
-    return list(dict.fromkeys(list(script.get("needs", ())) + [sid for sid, _ in refs_of(script)]))
+    return list(dict.fromkeys(list(script.get("needs", ())) + [sid for sid, _ in refs_of(script) if sid != VAR_ID]))
 
 
 def is_int(value):
     return type(value) is int
 
 
-def check(raw, node_names: set, script_nodes: dict | None, problem):
+def check(raw, node_names: set, script_nodes: dict | None, problem, var_names=frozenset()):
     """Validate and normalize `checks.scripts`. Reports through problem(path, code, message); returns the list.
 
     script_nodes: node name -> {"ok": bool, "family": "sh" | "routeros" | None}; None skips the node checks.
+    var_names: the values of the lab a script may take as {{var.<name>}}.
     """
     if not isinstance(raw, list):
         problem("scripts", "bad_type", "list")
@@ -130,6 +136,7 @@ def check(raw, node_names: set, script_nodes: dict | None, problem):
         return []
     out, seen, total = [], set(), 0
     groups = {}  # id of an earlier script -> the named groups of its `expect.match`
+    groups[VAR_ID] = set(var_names)  # {{var.<name>}}: the values of the lab
     dummy = "0" * NONCE_LEN
     for k, item in enumerate(raw):
         path = f"scripts[{k}]"
@@ -150,6 +157,8 @@ def check(raw, node_names: set, script_nodes: dict | None, problem):
             bad("id", "required")
         elif not isinstance(sid, str) or not ID_RE.fullmatch(sid):
             bad("id", "bad_name", ID_RE.pattern)
+        elif sid == VAR_ID:
+            bad("id", "bad_name", f"`{VAR_ID}` is reserved: {{{{var.<name>}}}} takes a value of the lab")
         elif sid in seen:
             bad("id", "duplicate_name", sid)
         else:
@@ -215,7 +224,7 @@ def check(raw, node_names: set, script_nodes: dict | None, problem):
                 needs = None
             else:
                 for x in needs:
-                    if x not in groups:
+                    if x not in groups or x == VAR_ID:
                         bad("needs", "unknown_reference", f"{x[:40]}: no earlier script with this id")
         group = item.get("group", "host")
         if group not in GROUPS:
@@ -223,7 +232,7 @@ def check(raw, node_names: set, script_nodes: dict | None, problem):
         cls = item.get("class", "major")
         if cls not in CLASSES:
             bad("class", "out_of_range", ", ".join(CLASSES))
-        if isinstance(sid, str) and ID_RE.fullmatch(sid) and sid not in groups:
+        if isinstance(sid, str) and ID_RE.fullmatch(sid) and sid not in groups and sid != VAR_ID:
             groups[sid] = set()
             if expect and "match" in expect:
                 groups[sid] = set(compile_pattern(expect["match"], dummy, placeholders(expect["match"])).groupindex)
@@ -248,7 +257,9 @@ def placeholders(text: str) -> dict:
 def reference_problem(groups: dict, sid: str, name: str, bad):
     """Report a {{sid.name}} that no earlier script captures."""
     ref = f"{{{{{sid}.{name}}}}}"
-    if sid not in groups:
+    if sid == VAR_ID and name not in groups.get(VAR_ID, ()):
+        bad("unknown_reference", f"{ref}: the lab has no such value (vars)")
+    elif sid not in groups:
         bad("unknown_reference", f"{ref}: no earlier script with this id")
     elif name not in groups[sid]:
         bad("unknown_reference", f"{ref}: the expect.match of {sid} has no group (?P<{name}>...)")
@@ -350,14 +361,17 @@ def entry(script, status, reason=None, answer=None, duration_ms=None, cut_before
     return out
 
 
-async def run(scripts: list, *, nonce: str, node_ids: dict, statuses: dict, exec_shell: bool, execute) -> list:
+async def run(scripts: list, *, nonce: str, node_ids: dict, statuses: dict, exec_shell: bool, execute,
+              lab_values: dict | None = None) -> list:
     """Run the scripts one by one in their order: `result.scripts` of CONTRACTS 2.9.
 
     execute(node_id, command, timeout, shell) -> {exit_code, stdout, stderr[, truncated]}; it raises
     ScriptError(kind) with kind "timeout", "shell_mismatch" or "unavailable" (any other failure of the slot).
     exec_shell: the slot announces `exec-shell` (PowerShell, the `shell` field, EXEC_TIMEOUT).
+    lab_values: the values of the session's project (labvars.py) for {{var.<name>}}.
     """
-    out, done, values = [], {}, {}
+    out, done = [], {}
+    values = {(VAR_ID, name): str(value) for name, value in (lab_values or {}).items()}
     wanted = {}  # script id -> the groups of its `match` that later scripts take
     for script in scripts:
         for sid, name in refs_of(script):

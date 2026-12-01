@@ -50,6 +50,7 @@ export const STRING_KEYS = [
     'maintenanceannounced', 'maintenanceactive', 'maintenancenote', 'slotvmid', 'failed_setup', 'setupfailed_detail',
     'setupfailed_nomessage', 'setupdebug_detail', 'setupdebug_nomessage', 'setupoutput', 'setupoutput_title',
     'setupoutput_note', 'setupoutput_close',
+    'labvars', 'labvars_help',
     ...STAGES.map(stage => 'stage_' + stage),
 ];
 
@@ -98,6 +99,7 @@ export class Session {
         this.messageEl = region('message');
         this.maintenanceEl = region('maintenance');
         this.setupEl = region('setuperror');
+        this.varsEl = region('labvars');
         this.setupOutBtn = region('setupoutput');
         this.setupOutDialog = null;
         if (this.setupOutBtn) {
@@ -248,6 +250,7 @@ export class Session {
         this.renderSlot(live ? session.slotvmid : 0);
         // A failed setup step: of a failed lab, or of an authoring run kept running for debugging (stage setup_debug).
         this.renderSetupError(['failed', 'running'].includes(status) ? session.setuperror || null : null, status === 'running');
+        this.renderVars(session ? session.vars : null);
         const retry = status === 'failed' && session.errorretryable;
         this.startBtn.textContent = retry ? this.strings.startagain : this.strings.startlab;
         this.startBtn.hidden = !state.canuse || !!live;
@@ -281,6 +284,24 @@ export class Session {
         if (!this.setupOutBtn || this.setupOutBtn.hidden) {
             this.closeSetupOutput();
         }
+    }
+
+    /**
+     * The values of the student drawn for this lab (manager CONTRACTS §2.3 `vars`, docs/lab-setup/README.md §15). The
+     * server sends them only to the author of the lab and to an observer: they are the answers of the student's task.
+     * Text only.
+     *
+     * @param {Array|null|undefined} vars [{name, value}]
+     */
+    renderVars(vars) {
+        if (!this.varsEl) {
+            return;
+        }
+        const list = Array.isArray(vars) ? vars : [];
+        const text = list.map(v => `${v.name} = ${v.value}`).join(', ');
+        this.varsEl.textContent = text ? this.strings.labvars.replace('{$a}', text) : '';
+        this.varsEl.title = text ? this.strings.labvars_help : '';
+        this.varsEl.hidden = !text;
     }
 
     /**

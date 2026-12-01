@@ -1,5 +1,6 @@
 """Initial ticket format. A published lab template will eventually generate this ticket."""
 
+import re
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -22,6 +23,9 @@ MACHINE_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,63}$"
 # manager checks the catalog against the same list.
 AdapterType = Literal["e1000", "e1000e", "virtio-net-pci", "vmxnet3", "rtl8139"]
 DEFAULT_ADAPTER_TYPE = "e1000"
+
+# A provisioning command of an IOL node: lines of printable ASCII (CONTRACTS.md 4.2, `iol-console`).
+IOL_COMMAND = re.compile(r"[\x20-\x7e\n]+")
 
 
 class ProvisionCommand(BaseModel):
@@ -121,16 +125,16 @@ class NodeSpec(BaseModel):
     @model_validator(mode="after")
     def image_is_safe(self):
         if self.kind == "iou":
-            import re
-
             try:
                 pattern = re.compile(self.cli_prompt.encode())
             except re.error as exc:
                 raise ValueError("Invalid CLI prompt pattern") from exc
             if pattern.search(b""):
                 raise ValueError("CLI prompt must not match an empty response")
-            if any("\n" in c.command or "\r" in c.command for c in self.provisioning):
-                raise ValueError("IOL commands must be single lines")
+            # A command of an IOL node is typed into its console line by line (`iol-console`, api/cli.py): printable
+            # ASCII and line feeds, what a teacher types at a Cisco prompt.
+            if any(not IOL_COMMAND.fullmatch(c.command) for c in self.provisioning):
+                raise ValueError("IOL commands must be printable ASCII lines")
         if self.kind in ("qemu", "iou") and not self.image:
             raise ValueError(f"image is required for {self.kind}")
         if self.console == "vnc" and self.kind != "qemu":

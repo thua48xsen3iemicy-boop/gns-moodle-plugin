@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from api import iso, uplink
 from api.client import call, get_lifecycle
+from api.cli import CliFailed
 from api.facts import Facts, guest_family
 from api.l1 import Keepalives
 from api.models import DeployTicket
@@ -940,7 +941,8 @@ class Lifecycle:
         if initial and spec["kind"] == "iou" and spec.get("provisioning"):
             from api.cli import run_commands
 
-            await run_commands(port, spec["provisioning"], spec["cli_prompt"])
+            # Typed into the console, then saved with `write memory`: a stopped project starts from NVRAM (api/cli.py).
+            await run_commands(port, spec["provisioning"], spec["cli_prompt"], node.get("name"))
             return
         if initial:
             for cmd in spec.get("provisioning", []):
@@ -1064,6 +1066,9 @@ class Lifecycle:
             if isinstance(exc, ProvisionFailed):
                 # The code stays what it was before `output` (a RuntimeError): only the field is new.
                 error.update(code="RuntimeError", output=exc.output)
+            elif isinstance(exc, CliFailed):
+                # The console of an IOL node: IOL_CLI_FAILED, IOL_CLI_TIMEOUT, IOL_CLI_SAVE_FAILED (api/cli.py).
+                error.update(code=exc.code, output=exc.output)
             self.update(lab, "FAILED", "operation_failed", error=error)
             op.update(status="FAILED", error=error)
         finally:

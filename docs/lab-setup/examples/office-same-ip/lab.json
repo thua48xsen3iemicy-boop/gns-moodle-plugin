@@ -1,0 +1,24 @@
+{
+  "format": "gns3lab.lab/2",
+  "title": "Office with the same addresses: a password per student",
+  "nodes": [
+    {"name": "ROUTER", "image": "debian12", "x": 0, "y": -250},
+    {"name": "SW1", "image": "cisco-iou-l2", "x": 0, "y": 0, "adapters": 2},
+    {"name": "BUH1", "image": "debian12", "x": -375, "y": 250},
+    {"name": "BUH2", "image": "debian12", "x": -225, "y": 250},
+    {"name": "SALE1", "image": "debian12", "x": -75, "y": 250},
+    {"name": "SALE2", "image": "debian12", "x": 75, "y": 250},
+    {"name": "MGR1", "image": "debian12", "x": 225, "y": 250},
+    {"name": "MGR2", "image": "debian12", "x": 375, "y": 250}
+  ],
+  "links": [
+    {"a": {"node": "SW1", "adapter": 0, "port": 0}, "b": {"node": "ROUTER", "adapter": 0, "port": 0}},
+    {"a": {"node": "SW1", "adapter": 0, "port": 1}, "b": {"node": "BUH1", "adapter": 0, "port": 0}},
+    {"a": {"node": "SW1", "adapter": 0, "port": 2}, "b": {"node": "BUH2", "adapter": 0, "port": 0}},
+    {"a": {"node": "SW1", "adapter": 0, "port": 3}, "b": {"node": "SALE1", "adapter": 0, "port": 0}},
+    {"a": {"node": "SW1", "adapter": 1, "port": 0}, "b": {"node": "SALE2", "adapter": 0, "port": 0}},
+    {"a": {"node": "SW1", "adapter": 1, "port": 1}, "b": {"node": "MGR1", "adapter": 0, "port": 0}},
+    {"a": {"node": "SW1", "adapter": 1, "port": 2}, "b": {"node": "MGR2", "adapter": 0, "port": 0}}
+  ],
+  "segments": []
+}

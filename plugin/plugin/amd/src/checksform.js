@@ -163,6 +163,10 @@ export const create = o => {
     if (Array.isArray(ctx.setup) && ctx.setup.length) {
       lab.setup = ctx.setup.map(x => ({title: String(x.title || x.id || ""), node: String(x.node || "")}));
     }
+    /* the values of the student the lab draws (docs/lab-setup/README.md §15): a script takes them as {{var.<name>}} */
+    if (ctx.vars && typeof ctx.vars === "object" && Object.keys(ctx.vars).length) {
+      lab.vars = ctx.vars;
+    }
     return JSON.stringify(lab, null, 2);
   };
   const promptText = task => {
@@ -493,6 +497,14 @@ const labOf = raw => !raw ? null : {
   })(),
   labchecks: parse(raw.labchecks),
   setup: Array.isArray(raw.setup) ? raw.setup : [],
+  vars: (() => {
+    try {
+      const v = JSON.parse(raw.vars || "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    } catch (e) {
+      return {};
+    }
+  })(),
 };
 
 /**

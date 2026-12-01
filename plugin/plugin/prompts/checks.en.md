@@ -1,4 +1,4 @@
-<!-- gns3lab-format: {"format": "gns3lab.checks/1", "checks_fields": ["addresses", "focus", "format", "groups", "network", "nodes", "persistence", "reachability", "rules", "scripts", "switches"], "script_fields": ["class", "expect", "group", "id", "needs", "node", "run", "shell", "timeout", "title"], "expect_fields": ["contains", "exit", "match", "not_contains"], "shells": ["sh", "powershell", "routeros"], "groups": ["l1", "l2", "addressing", "gateways", "routing", "host"], "classes": ["critical", "major", "minor", "note"], "limits": {"scripts": 20, "run_bytes": 8000, "timeout": 60, "timeout_default": 20, "timeout_total": 120, "pattern": 500, "strings": 10, "capture_bytes": 256}} -->
+<!-- gns3lab-format: {"format": "gns3lab.checks/1", "checks_fields": ["addresses", "focus", "format", "groups", "network", "nodes", "persistence", "reachability", "rules", "scripts", "switches"], "script_fields": ["class", "expect", "group", "id", "needs", "node", "run", "shell", "timeout", "title"], "expect_fields": ["contains", "exit", "match", "not_contains"], "shells": ["sh", "powershell", "routeros"], "groups": ["l1", "l2", "addressing", "gateways", "routing", "host"], "classes": ["critical", "major", "minor", "note"], "limits": {"scripts": 20, "run_bytes": 8000, "timeout": 60, "timeout_default": 20, "timeout_total": 120, "pattern": 500, "strings": 10, "capture_bytes": 256}, "lab_values": "{{var.<name>}}"} -->
 <!-- DRAFT. The text below these lines is shown to a teacher in the activity settings ("What to check";
      with a manager without activity-checks, in the lab editor) and copied into a neural network.
      [[LAB]] — devices (OS, shell, cabled interfaces) and segments of the lab (JSON, mod_gns3lab/labprompt), [[CHECKS]] — the current checks document, [[TASK]] — what to check.
@@ -68,6 +68,10 @@ The strictness profile of the settings does not apply to scripts.
   scripts (in "run", "match", "contains", "not_contains"); such a script waits for the earlier one, as with "needs". In
   "run" the value is already quoted — do not quote it yourself. At most 256 bytes on one line: write a narrow
   group (\S+), not (.*).
+- Values of the student: if the lab lists "vars" (values the system draws for each student: a password, a device, a
+  number), a script takes its student's value as {{var.name}} in "run" (already quoted, do not quote it yourself),
+  "match", "contains", "not_contains". So the check expects that student's answer: "contains": ["{{var.pw}}"]. No
+  script has the id "var".
 - In the report the teacher sees the exit code, the stdout and the stderr of a script: print what shows what exactly
   is wrong (an address, a server's answer, a configuration line), not just "ok".
 - One mistake should give one failure: if check B makes no sense without A, give B "needs": ["a"].

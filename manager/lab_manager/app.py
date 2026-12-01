@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import VERSION, checks as checks_mod, labdef, labs as labs_mod
+from . import VERSION, checks as checks_mod, labdef, labs as labs_mod, labvars
 from .derived import DerivedImages, register_routes
 from .agent_client import AgentClient, AgentError, start_budget_warnings
 from .db import latest_version, make_pool, schema_version
@@ -350,6 +350,12 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
                 body["iso"] = {"sources": sorted(iso["sources"]), "targets": iso["targets"]}
         if s.get("mode") == "authoring":
             body["capture_nodes"] = await services.derived.candidates(s)
+        if s["lab_def"]:
+            values = await store.workspace_vars(s["workspace_id"])
+            if values:
+                # CONTRACTS 2.3: the values of the project (`vars` of the lab), only in the answers about one session;
+                # the plugin shows them to the author and to observers, never to the student
+                body["vars"] = values
         return body
 
     async def own_session(session_id, site):
@@ -442,9 +448,12 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         body = {"schema": "gns3lab.info/1", "version": VERSION, "session_schemas": ["gns3lab.session/1"],
                 "options": list(OPTIONS), "features": features}
         if settings.images is not None:
-            # lab-setup: the teacher's setup steps `setup` of gns3lab.lab/2 (CONTRACTS 2.6), SETUP_FAILED (2.5)
-            features += ["images", "lab_definitions", "lab_constructor", "lab-setup", "random_ifnames", "extra_disks",
-                         "extra_consoles"]
+            # lab-setup: the teacher's setup steps `setup` of gns3lab.lab/2 (CONTRACTS 2.6), SETUP_FAILED (2.5);
+            # setup-iol-console: their field `console` (lines typed into the console of an IOL node; slot `iol-console`)
+            # setup-vars: `vars` of gns3lab.lab/2, values drawn for each project that the setup steps and the check
+            # scripts take as {{var.<name>}} (CONTRACTS 2.6, 2.9); `vars` of the session object (2.3)
+            features += ["images", "lab_definitions", "lab_constructor", "lab-setup", "setup-iol-console", "setup-vars",
+                         "random_ifnames", "extra_disks", "extra_consoles"]
             body["lab_formats"] = list(labdef.FORMATS)
             body["limits"] = site.limits.public()
         if await services.derived.enabled():
@@ -639,8 +648,10 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             student_key=key, resources=resources, mode=mode, library_lab_id=body.library_lab_id,
             lab_def=lab_def, definition=checked.definition if checked else None, busy_cpus=busy,
             checks=checks, checks_def=checks_def, checks_error=checks_error,
-            ticket_factory=lambda pid, name: (
-                labdef.deploy_ticket(checked.definition, image_map, project_id=pid, project_name=name)
+            # The values of a new project are drawn before its ticket is built (labvars.py): the steps take them
+            vars_factory=(lambda: labvars.generate(checked.definition)) if checked else None,
+            ticket_factory=lambda pid, name, values: (
+                labdef.deploy_ticket(checked.definition, image_map, project_id=pid, project_name=name, values=values)
                 if checked else deploy_ticket(lab, project_id=pid, project_name=name)),
         )
         if not created and not same(s):

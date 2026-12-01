@@ -87,12 +87,17 @@ interface, router, exit, end, Ctrl+Z, Ctrl+U) меняют приглашени�
 - info: features "lab_constructor" и "lab-setup", lab_formats ["gns3lab.lab/1", "gns3lab.lab/2"]; lab/2 принимает
   "segments" (мок их не проверяет и не настраивает) и "setup";
 - шаги проверяются коротко: поля, id (bad_name, duplicate_name), нода есть (unknown_node), шаг по виду ноды — "run" у QEMU,
-  кроме узла с uplink_port, "config" у IOL и VPCS (иначе setup_node_unsupported, чужое поле — unknown_field), timeout 1…120.
+  кроме узла с uplink_port, "config" у IOL и VPCS (иначе setup_node_unsupported, чужое поле — unknown_field), timeout 1…120;
+  у IOL вместо "config" — "console" (feature "setup-iol-console", менеджер 0.49.0) с timeout 1…120.
   Оболочку против семейства гостя, итоговые размеры конфигураций и сумму времени мок не проверяет;
 - следующий запуск лабы с шагом "run" падает в нём: SETUP_FAILED (retryable false) и setup_error у failed-сессии;
   step — шаг с этим id или первый шаг "run":
     curl -X POST localhost:8090/mock/setup/fail-next -d '{"step": "web", "exit_code": 100, "message": "E: no nginx"}'
     (необязательно "output": {"stdout": "…", "stderr": "…"} — конец вывода шага, менеджер 0.47.0; без него — пример apt)
+- 🆕 значения студента (CONTRACTS §2.6 `vars`, менеджер 0.50.0, feature "setup-vars"): lab/2 принимает "vars" — объект
+  {"имя": {"type": "password" | "int" | "choice" | "node", …}}; мок проверяет имя, тип и `from` у node (ноды лабы), а
+  "node": "{{var.<имя>}}" шага — как первую ноду значения; {{var.<имя>}} без такого значения — unknown_reference. Значения
+  разыгрываются на рабочую копию и отдаются в "vars" ответов об одной сессии (не в списках).
 
 Управление для ручных проверок:
     curl -X POST localhost:8090/mock/nodes/<node_id>/stop    # нода остановлена: консоль закроется
@@ -244,7 +249,7 @@ LIMITS = {"max_nodes": 30, "max_memory_mb": 32768, "max_cpus": 16, "max_disk_gb"
 LAB_FORMAT = "gns3lab.lab/1"
 LAB_FORMAT_2 = "gns3lab.lab/2"  # segments (not checked by the mock) and the teacher's setup steps (CONTRACTS §2.6)
 SETUP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-SETUP_FIELDS = {"id", "title", "node", "run", "shell", "timeout", "config"}
+SETUP_FIELDS = {"id", "title", "node", "run", "shell", "timeout", "config", "console"}
 # Проверка определения — перенос manager/lab_manager/labdef.py (ветка менеджера claude/determined-brown-lfgnxy):
 # те же правила, коды и пути замечаний, хэш без title, тот же размер CT.
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -298,7 +303,7 @@ def lab_problems(lab):
     if len(canonical(lab).encode()) > MAX_LAB_BYTES:
         return [{"path": "", "code": "too_large", "message": f"max {MAX_LAB_BYTES} bytes"}], None
     lab2 = lab.get("format") == LAB_FORMAT_2
-    unknown(lab, {"format", "title", "nodes", "links"} | ({"segments", "setup"} if lab2 else set()), "")
+    unknown(lab, {"format", "title", "nodes", "links"} | ({"segments", "setup", "vars"} if lab2 else set()), "")
     if lab.get("format") not in (LAB_FORMAT, LAB_FORMAT_2):
         bad("format", "required" if "format" not in lab else "bad_format", LAB_FORMAT)
     title = lab.get("title", "")
@@ -421,7 +426,8 @@ def lab_problems(lab):
                 bad(path, "self_link", ends[0]["node"])
             else:
                 out_links.append({"a": ends[0], "b": ends[1]})
-    setup = setup_problems(lab.get("setup", []) if lab2 else [], by_name, images, bad)
+    specs = vars_problems(lab.get("vars", {}) if lab2 else {}, by_name, bad)
+    setup = setup_problems(lab.get("setup", []) if lab2 else [], by_name, images, bad, specs)
     if problems:
         return problems, None
     resources = resources_of(out_nodes, images)
@@ -436,10 +442,54 @@ def lab_problems(lab):
         normal.update(format=LAB_FORMAT_2, segments=lab.get("segments") or [])
         if setup:
             normal["setup"] = setup
+        if specs:
+            normal["vars"] = specs
     return [], normal
 
 
-def setup_problems(steps, by_name, images, bad):
+VAR_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+VAR_RE = re.compile(r"\{\{var\.([a-z][a-z0-9_]{0,31})\}\}")
+VAR_TYPES = {"password": {"type", "length", "charset"}, "int": {"type", "min", "max"}, "choice": {"type", "from"},
+             "node": {"type", "from"}}
+
+
+def vars_problems(raw, by_name, bad):
+    """The values of the student (CONTRACTS 2.6 `vars`), a small part of the manager's check (labvars.py)."""
+    if not isinstance(raw, dict):
+        bad("vars", "bad_type", "object")
+        return {}
+    out = {}
+    for name, spec in sorted(raw.items()):
+        path = f"vars.{name[:40]}"
+        if not VAR_NAME_RE.fullmatch(name):
+            bad(path, "bad_name", VAR_NAME_RE.pattern)
+        elif not isinstance(spec, dict) or spec.get("type") not in VAR_TYPES:
+            bad(f"{path}.type", "out_of_range", ", ".join(VAR_TYPES))
+        elif set(spec) - VAR_TYPES[spec["type"]]:
+            bad(f"{path}.{sorted(set(spec) - VAR_TYPES[spec['type']])[0]}", "unknown_field")
+        elif spec["type"] == "node" and not (isinstance(spec.get("from"), list) and spec["from"]
+                                             and all(x in by_name for x in spec["from"])):
+            bad(f"{path}.from", "unknown_node", "nodes of the lab")
+        else:
+            out[name] = dict({"length": 10, "charset": "alnum"} if spec["type"] == "password" else {}, **spec)
+    return out
+
+
+def draw_vars(specs):
+    """Values of a new workspace (labvars.generate of the manager)."""
+    out = {}
+    for name, spec in sorted((specs or {}).items()):
+        if spec["type"] == "password":
+            out[name] = "".join(secrets.choice("abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+                                for _ in range(spec.get("length", 10)))
+        elif spec["type"] == "int":
+            out[name] = str(spec["min"] + secrets.randbelow(spec["max"] - spec["min"] + 1))
+        else:
+            out[name] = secrets.choice(spec["from"])
+    return out or None
+
+
+def setup_problems(steps, by_name, images, bad, specs=None):
     """The teacher's setup steps, a small part of the manager's check (labsetup.py): fields, ids, the node and its kind.
 
     Not checked here: shell against the guest family, sizes of the final IOL and VPCS configurations, the sum of the
@@ -468,7 +518,18 @@ def setup_problems(steps, by_name, images, bad):
         title = step.get("title")
         if not isinstance(title, str) or not 1 <= len(title.strip()) <= 120:
             bad(f"{path}.title", "required" if title is None else "out_of_range", "1..120 characters")
-        node = by_name.get(step.get("node")) if isinstance(step.get("node"), str) else None
+        for field in ("run", "config", "console"):
+            for name in VAR_RE.findall(step.get(field) or "") if isinstance(step.get(field), str) else []:
+                if name not in (specs or {}):
+                    bad(f"{path}.{field}", "unknown_reference", f"{{{{var.{name}}}}}")
+        value = VAR_RE.fullmatch(step["node"]) if isinstance(step.get("node"), str) else None
+        if value is not None:
+            spec = (specs or {}).get(value[1])
+            if spec is None or spec["type"] != "node":
+                bad(f"{path}.node", "unknown_reference" if spec is None else "bad_type", step["node"])
+                continue
+        node = by_name.get(spec["from"][0] if value is not None else step.get("node")) \
+            if isinstance(step.get("node"), str) else None
         if step.get("node") is None:
             bad(f"{path}.node", "required")
             continue
@@ -481,18 +542,22 @@ def setup_problems(steps, by_name, images, bad):
         if kind is None:
             bad(f"{path}.node", "setup_node_unsupported", node["name"])
             continue
-        other = {"config"} if kind == "run" else {"run", "shell", "timeout"}
+        if kind == "config" and image["kind"] == "iou" and "console" in step:
+            kind = "console"  # Lines typed into the console of IOL, with a time limit
+        other = {"config", "console"} if kind == "run" else {"run", "shell", "config"} if kind == "console" else {
+            "run", "shell", "timeout", "console"}
         for key in sorted(other & set(step)):
             bad(f"{path}.{key}", "unknown_field", f"not for {image['kind']}")
         if not isinstance(step.get(kind), str) or not step[kind].strip():
             bad(f"{path}.{kind}", "required")
-        if kind == "run":
+        if kind in ("run", "console"):
             timeout = step.get("timeout", 60)
             if not is_int(timeout) or not 1 <= timeout <= 120:
                 bad(f"{path}.timeout", "out_of_range", "1..120")
-            if step.get("shell") not in (None, "sh", "routeros"):
+            if kind == "run" and step.get("shell") not in (None, "sh", "routeros"):
                 bad(f"{path}.shell", "shell_mismatch", str(step.get("shell")))
-            out.append({**{k: v for k, v in step.items() if k in SETUP_FIELDS - {"config"}}, "timeout": timeout})
+            fields = SETUP_FIELDS - {"config", "console"} | {kind}
+            out.append({**{k: v for k, v in step.items() if k in fields}, "timeout": timeout})
         else:
             out.append({k: v for k, v in step.items() if k in ("id", "title", "node", "config")})
     return out
@@ -617,6 +682,7 @@ class Manager:
         self.iso_next_error = None
         self.shutdown_supported = True
         self.workspaces: dict = {}  # (site, user, activity, lab) -> project number
+        self.workspace_vars: dict = {}  # project number -> the values of the student drawn for it (CONTRACTS 2.6 vars)
         self.stopped_nodes: set[str] = set()
         self.fail_next = None
         self.setup_fail_next = None  # the next start of a lab with a run step fails in it: /mock/setup/fail-next
@@ -715,6 +781,8 @@ class Manager:
 
     def present(self, s):
         body = self.summary(s)
+        if self.workspace_vars.get(s.workspace):
+            body["vars"] = dict(self.workspace_vars[s.workspace])  # CONTRACTS 2.3: only about one session
         status = body["status"]
         body["features"] = (["consoles", "facts"] + ([] if s.checks_error else ["checks"])) if status == "running" else []
         if status == "running":
@@ -798,7 +866,7 @@ def site_of(request):
 
 async def info(request):
     site_of(request)
-    features = ["consoles", "observer", "images", "lab_definitions", "image_capture", "checks", "check-scripts", "check-script-needs", "forecast", "activity-checks", "purge", "maintenance", "random_ifnames", "extra_disks", "iso", "live-sessions", "console-activity", "lab_constructor", "lab-setup"] + (["resume"] if RESUME else [])
+    features = ["consoles", "observer", "images", "lab_definitions", "image_capture", "checks", "check-scripts", "check-script-needs", "forecast", "activity-checks", "purge", "maintenance", "random_ifnames", "extra_disks", "iso", "live-sessions", "console-activity", "lab_constructor", "lab-setup", "setup-iol-console", "setup-vars"] + (["resume"] if RESUME else [])
     return web.json_response({"schema": "gns3lab.info/1", "version": "0.14.0-mock",
                               "session_schemas": ["gns3lab.session/1"], "options": ["max_duration", "mode"],
                               "features": features, "lab_formats": [LAB_FORMAT, LAB_FORMAT_2], "limits": LIMITS})
@@ -932,7 +1000,8 @@ async def create_session(request):
         if problems:
             return error(422, "lab_invalid", f"{len(problems)} problem(s) in the lab", problems=problems)
         lab_def = lab_hash(normal)
-        m.labs.setdefault(lab_def, {"doc": lab_document(normal, lab_def), "statuses": {}, "facts": {}})
+        m.labs.setdefault(lab_def, {"doc": lab_document(normal, lab_def), "statuses": {}, "facts": {},
+                                    "vars": normal.get("vars")})
     if authoring and "checks" in body:
         return error(400, "invalid_request", "An authoring session has no activity and no checks of one")
     live = m.live(site, user_id, library)
@@ -977,6 +1046,8 @@ async def create_session(request):
             s.setup_error["output"] = {k: str(output.get(k) or "")[-4000:] for k in ("stdout", "stderr")}
         m.setup_fail_next = None
     s.workspace = m.workspaces.setdefault((site, user_id, instance_id, s.key), len(m.workspaces) + 1)
+    if s.workspace not in m.workspace_vars:  # CONTRACTS 2.6 `vars`: drawn once for the project of the workspace
+        m.workspace_vars[s.workspace] = draw_vars(m.labs.get(s.key, {}).get("vars"))
     for node in m.labs[s.key]['doc']['topology']['nodes']:
         m.stopped_nodes.discard(node['node_id'])
     m.sessions.append(s)

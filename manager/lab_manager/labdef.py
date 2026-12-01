@@ -12,7 +12,8 @@ labels and texts stay in Moodle; node parameters that are not the teacher's (ima
 disk interface, CLI prompt, provisioning) come from the image catalog only.
 
 gns3lab.lab/2 is lab/1 plus `segments` (segments.py): the manager compiles them into the node setup of the ticket.
-It may also carry `checks` (checks.py) and the teacher's own setup steps `setup` (labsetup.py, after the segments).
+It may also carry `checks` (checks.py), the teacher's own setup steps `setup` (labsetup.py, after the segments) and
+the values drawn for each project `vars` (labvars.py) that the steps and the check scripts take as {{var.<name>}}.
 A lab/1 definition is normalized and hashed exactly as before.
 """
 
@@ -22,7 +23,7 @@ import math
 import re
 from dataclasses import dataclass
 
-from . import ifnames, iosconfig, labsetup, netconfig
+from . import ifnames, iosconfig, labsetup, labvars, netconfig
 from . import checks as checks_mod
 from . import scripts as scripts_mod
 from . import segments as segments_mod
@@ -37,7 +38,7 @@ MAX_NODES = 100  # DeployTicket of the slot
 MAX_LINKS = 1000
 COORD = 100_000
 TOP_KEYS = {"format", "title", "nodes", "links"}
-TOP_KEYS_2 = TOP_KEYS | {"segments", "checks", "setup"}
+TOP_KEYS_2 = TOP_KEYS | {"segments", "checks", "setup", "vars"}
 NODE_KEYS = {"name", "image", "x", "y", "ram_mb", "cpus", "adapters", "uplink_port", "random_ifnames", "disks",
              "extra_consoles"}
 ENDPOINT_KEYS = {"node", "adapter", "port"}
@@ -55,7 +56,9 @@ CODES = ("required", "unknown_field", "bad_type", "bad_format", "bad_name", "dup
          # uplink node
          "too_many_uplinks", "uplink_port_in_use",
          # lab/2, the teacher's setup steps (docs/lab-setup/README.md §4)
-         "setup_node_unsupported", "shell_mismatch")
+         "setup_node_unsupported", "shell_mismatch",
+         # lab/2, the values of each project `vars` (docs/lab-setup/README.md §15)
+         "unknown_reference")
 
 
 class LabInvalid(ValueError):
@@ -352,11 +355,21 @@ def check(lab, images: dict, limits, *, overhead_mb: int = 1024) -> LabDef:
             images=images, links=out_links, port_error=port_error, problem=problem, warn=warn,
             connected=not problems)
 
+    out_vars, declared = None, frozenset()
+    if fmt == FORMAT_2 and "vars" in lab:
+        out_vars = labvars.check(
+            lab["vars"], nodes=set(by_name),
+            known={n.get("name") for n in nodes if isinstance(n, dict) and isinstance(n.get("name"), str)},
+            problem=problem)
+        # A value with its own problem is reported there, not again where a step or a script takes it
+        declared = frozenset(k for k in lab["vars"] if labvars.NAME_RE.fullmatch(k)) if isinstance(lab["vars"], dict) \
+            else frozenset()
+
     out_checks = None
     if fmt == FORMAT_2 and "checks" in lab:
         out_checks, found = checks_mod.check_definition(
             lab["checks"], {n.get("name") for n in nodes if isinstance(n, dict) and isinstance(n.get("name"), str)},
-            script_nodes=script_nodes(by_name.values(), images))
+            script_nodes=script_nodes(by_name.values(), images), var_names=declared)
         problems.extend(found)
 
     out_setup = None
@@ -364,7 +377,7 @@ def check(lab, images: dict, limits, *, overhead_mb: int = 1024) -> LabDef:
         out_setup = labsetup.check(
             lab["setup"], nodes=labsetup.step_nodes(by_name.values(), images),
             known={n.get("name") for n in nodes if isinstance(n, dict) and isinstance(n.get("name"), str)},
-            problem=problem)
+            problem=problem, specs=out_vars, declared=declared)
 
     if problems:
         raise LabInvalid(problems)
@@ -386,6 +399,9 @@ def check(lab, images: dict, limits, *, overhead_mb: int = 1024) -> LabDef:
     if out_setup:
         # An empty list is no field: the lab_def of a lab without steps does not change.
         definition["setup"] = out_setup
+    if out_vars:
+        # An empty object is no field, as with `setup`.
+        definition["vars"] = out_vars
     preset, configured = {}, set()
     if out_segments is not None:
         try:
@@ -397,14 +413,16 @@ def check(lab, images: dict, limits, *, overhead_mb: int = 1024) -> LabDef:
         setup_problems(definition, images, preset)
         families = labsetup.step_nodes(out_nodes, images)
         for k, step in enumerate(out_setup):  # Indexes of `setup` as sent: every step is sound when we get here
-            if "run" in step and "shell" not in step and families[step["node"]]["family"] is None:
+            if "run" in step and "shell" not in step and \
+                    families[labvars.step_nodes(step, out_vars)[0]]["family"] is None:
                 # The slot asks the guest and runs a RouterOS guest's command as a RouterOS script: a step wrapped for
                 # /bin/sh would fail there. The catalog tells the guest by `net_config`; without it, `shell` does.
                 warn(f"setup[{k}].shell", "shell_assumed",
-                     f"the image of {step['node']} has no net_config: the step runs as /bin/sh; "
+                     f"the image of {labvars.step_nodes(step, out_vars)[0]} has no net_config: the step runs as "
+                     "/bin/sh; "
                      "a MikroTik RouterOS guest needs shell \"routeros\" (or net_config \"routeros\" in the catalog)")
-        configured |= {n["name"] for n in out_nodes
-                       if images[n["image"]].kind == "iou" and n["name"] in labsetup.by_node(definition)}
+        stepped = {name for step in out_setup for name in labvars.step_nodes(step, out_vars)}
+        configured |= {n["name"] for n in out_nodes if images[n["image"]].kind == "iou" and n["name"] in stepped}
     if configured:
         for i, node in enumerate(out_nodes):  # Indexes of `nodes` as sent: every node is sound when we get here
             if node["name"] in configured and not iosconfig.hostname_ok(node["name"]):
@@ -415,10 +433,17 @@ def check(lab, images: dict, limits, *, overhead_mb: int = 1024) -> LabDef:
 
 def setup_problems(definition: dict, images: dict, preset: dict):
     """The final `nvram_config` of an IOL node and `startup_script` of a VPCS node with their steps must fit the slot
-    (docs/lab-setup/README.md §4): `too_large` at the last step of the node."""
+    (docs/lab-setup/README.md §4): `too_large` at the last step of the node.
+
+    The worst case of the values (labvars.py): each {{var.<name>}} as its longest value, and a step on a `node` value on
+    every node it may land on."""
     problems = []
-    last = {step["node"]: i for i, step in enumerate(definition["setup"])}
-    steps = labsetup.by_node(definition)
+    specs = definition.get("vars")
+    last, steps = {}, {}
+    for i, step in enumerate(definition["setup"]):
+        for name in labvars.step_nodes(step, specs):
+            last[name] = i
+            steps.setdefault(name, []).append(labvars.worst_step(step, specs))
     for node in definition["nodes"]:
         name, image = node["name"], images[node["image"]]
         if name not in steps:
@@ -462,17 +487,27 @@ def check_checks(raw, definition: dict, images: dict):
     """(normalized, problems) of a `gns3lab.checks/1` document of an activity against a normalized definition.
 
     The document is not part of the definition (CONTRACTS 2.9, activity checks): it is checked against the nodes of
-    the lab it is used with. A node whose image left the catalog takes no script.
+    the lab it is used with, and its {{var.<name>}} against the values of the lab. A node whose image left the catalog
+    takes no script.
     """
     return checks_mod.check_definition(raw, {n["name"] for n in definition["nodes"]},
-                                       script_nodes=script_nodes(definition["nodes"], images))
+                                       script_nodes=script_nodes(definition["nodes"], images),
+                                       var_names=frozenset(definition.get("vars") or ()))
 
 
-def deploy_ticket(definition: dict, images: dict, *, project_id: str, project_name: str) -> dict:
+def deploy_ticket(definition: dict, images: dict, *, project_id: str, project_name: str,
+                  values: dict | None = None) -> dict:
     """DeployTicket (deploy/1) from a stored definition and the current image catalog.
 
-    Raises KeyError if an image was removed from the catalog since the definition was checked.
+    values: the values of the project's workspace (labvars.generate) for a lab with `vars`: they go into its setup
+    steps. Raises KeyError if an image was removed from the catalog since the definition was checked, and
+    labvars.MissingValues if the lab takes a value the project does not have.
     """
+    if definition.get("vars") and definition.get("setup"):
+        # Only a lab with values: the ticket of any other lab does not change.
+        image_of = {n["name"]: images[n["image"]] for n in definition["nodes"]}
+        definition = labvars.resolve(definition, values, lambda step, node: labsetup.shell_of(
+            step, scripts_mod.family_of(image_of[node].net_config)))
     nodes = []
     setup = segments_mod.setup(definition, images) if definition.get("segments") else {}
     steps = labsetup.by_node(definition)
@@ -535,6 +570,9 @@ def deploy_ticket(definition: dict, images: dict, *, project_id: str, project_na
                                           "timeout_seconds": step["timeout"]} for step in own)]
         elif own and image.kind == "iou":
             spec["nvram_config"] = labsetup.ios_config(node["name"], preset.get("nvram_config"), own)
+            # Console steps: typed by the slot after the commands of the image, then saved (`iol-console`, CONTRACTS 4.2).
+            # Only a node with them carries provisioning: the tickets of other labs do not change.
+            options["provisioning"] = [*options.get("provisioning", []), *labsetup.console_commands(own)]
         elif own and image.kind == "vpcs":
             options["startup_script"] = labsetup.vpcs_script(options.get("startup_script", ""), own)
         if not options.get("provisioning"):

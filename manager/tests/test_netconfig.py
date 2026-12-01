@@ -4,6 +4,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 from ipaddress import IPv4Address, IPv4Interface
 from pathlib import Path
 
@@ -20,7 +21,7 @@ NICS = {"ens9": "0c:aa:00:00:00:00", "ens3": "0c:aa:00:00:00:01", "ens4": "0C:AA
 STUBS = ("systemctl", "nmcli", "netplan", "networkctl", "ifup", "ifdown")
 
 
-def run(mechanism, ifaces, tmp_path, *, stubs, active=(), nics=NICS, files=None):
+def run(mechanism, ifaces, tmp_path, *, stubs, active=(), nics=NICS, files=None, texts=None):
     root = tmp_path / "root"
     for name, mac in nics.items():
         (root / "sys/class/net" / name).mkdir(parents=True)
@@ -35,9 +36,12 @@ def run(mechanism, ifaces, tmp_path, *, stubs, active=(), nics=NICS, files=None)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "calls.log"
-    for name in stubs:
+    # ip and dhcpcd are always stubs: the script must not touch the interfaces of the machine running the tests.
+    for name in (*stubs, "ip", "dhcpcd"):
         stub = bin_dir / name
-        if name == "systemctl":
+        if name in (texts or {}):
+            stub.write_text("#!/bin/sh\n" + texts[name])
+        elif name == "systemctl":
             stub.write_text('#!/bin/sh\necho "systemctl $*" >> "$LOG"\n'
                             'for u in $ACTIVE; do [ "$u" = "$3" ] && exit 0; done\nexit 3\n')
         else:
@@ -86,8 +90,31 @@ def test_ifupdown(tmp_path):
     assert "# gns3lab: auto ens9\n# gns3lab: iface ens9 inet dhcp" in interfaces
     assert "iface lo inet loopback" in interfaces and interfaces.endswith("source /etc/network/interfaces.d/*\n")
     assert (root / "etc/network/interfaces.d/extra").read_text() == "# gns3lab: auto ens3\n"
-    assert calls == ["ifdown --force ens9", "ifup ens9", "ifdown --force ens3", "ifup ens3"]
-    assert not list(root.glob("etc/network/**/*.gns3lab-tmp"))
+    assert calls == ["ifdown --force ens9", "dhcpcd -x ens9", "ifdown --force ens3", "dhcpcd -x ens3",
+                     "ifdown --force ens9", "ip -4 addr flush dev ens9", "ifup ens9",
+                     "ifdown --force ens3", "ip -4 addr flush dev ens3", "ifup ens3"]
+    assert not list(root.glob("etc/network/**/*.gns3lab-tmp")) and not (root / "etc/network/gns3lab.new").exists()
+
+
+def test_ifupdown_stops_the_dhcp_client_of_the_old_stanza_before_changing_files(tmp_path):
+    # Seen on Debian 13 with dhcpcd: an ifdown after the rewrite reads the new static stanza, the DHCP client of
+    # `inet dhcp` keeps running and adds 169.254.x.x. So the first ifdown must see the old files.
+    old = "allow-hotplug ens9\niface ens9 inet dhcp\n"
+    state = ('echo "$(basename "$0") $* dhcp=$(grep -c "^iface ens9 inet dhcp" "$ROOT/etc/network/interfaces")'
+             ' ours=$(cat "$ROOT/etc/network/interfaces.d/gns3lab" 2>/dev/null | grep -c 192.168.10.1)" >> "$LOG"\n')
+    client = subprocess.Popen(["dhclient", "-c", "import time; time.sleep(60)", "-1", "ens9"], executable=sys.executable)
+    try:
+        done, root, calls = run("ifupdown", ONE, tmp_path, stubs=("systemctl", "ifup", "ifdown"),
+                                texts={"ifdown": state, "dhcpcd": state},
+                                files={"etc/network/interfaces": old,
+                                       "etc/network/interfaces.d/gns3lab": "auto ens9\niface ens9 inet static\n"})
+        assert done.returncode == 0, done.stderr
+        assert client.wait(timeout=5) != 0  # dhclient of the boot: killed, no pid file needed
+    finally:
+        client.kill()
+    assert calls == ["ifdown --force ens9 dhcp=1 ours=0", "dhcpcd -x ens9 dhcp=1 ours=0",
+                     "ifdown --force ens9 dhcp=0 ours=1", "ip -4 addr flush dev ens9", "ifup ens9"]
+    assert "192.168.10.1" in (root / "etc/network/interfaces.d/gns3lab").read_text()
 
 
 def test_ifupdown_keeps_an_existing_source_line(tmp_path):

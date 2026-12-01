@@ -7,8 +7,9 @@
  * "Replace the setup" and "Add to the existing steps" are one change each, undone by "Undo"; the manual fields and the
  * JSON; a manager without lab-setup shows the steps read only. The lab page: SETUP_FAILED is a general text for the
  * student and the step for an observer. The authoring run (mock manager): a failed step offers "Prompt: fix the step",
- * which opens the window in the editor, and the answer replaces that step only. The checks prompt of an activity names
- * the setup steps of its lab without their code.
+ * which opens the window in the editor, and the answer replaces that step only. Console steps of IOL (`console`, a
+ * manager with setup-iol-console): the prompt, the cards, the problems and the manual fields. The checks prompt of an
+ * activity names the setup steps of its lab without their code.
  *
  *   cd plugin/devtools/ui-harness && npm install && node check_setup.js [--min] [--shots <dir>]
  *
@@ -253,6 +254,69 @@ const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stu
         def = await saved(page);
         check('…and kept in the draft', def.setup && def.setup.length === 1 && def.format === 'gns3lab.lab/2');
 
+        // ---- Console steps of IOL (`console`, setup-iol-console).
+        const consoleStep = {id: 'ssh', title: 'SSH на R1', node: 'R1', timeout: 90,
+            console: 'configure terminal\nip domain-name lab.local\ncrypto key generate rsa general-keys modulus 2048\nend'};
+        await page.goto(`${BASE}/editor.ru.setup.html${MIN}`);
+        await block.waitFor();
+        await block.locator('[data-act="setupanswer"]').click();
+        await dialog.locator('[data-prompt-answer]').fill(answer([consoleStep]));
+        check('without setup-iol-console a console step is a problem of the editor',
+            /не вводит команды в консоль IOL/.test(await text(dialog.locator('[data-answer-step]').first())));
+        await page.goto(`${BASE}/editor.ru.setup-console.html${MIN}`);
+        await block.waitFor();
+        await block.locator('[data-act="setupprompt"]').click();
+        const consolePrompt = await dialog.locator('[data-prompt-text]').inputValue();
+        const consoleLab = JSON.parse(consolePrompt.slice(consolePrompt.indexOf('\n{', consolePrompt.indexOf('## Лаба')),
+            consolePrompt.indexOf('## Уже есть')).trim());
+        const consoleNode = name => consoleLab.nodes.find(n => n.name === name) || {};
+        check('[[LAB]] with setup-iol-console: IOL takes "config" or "console", VPCS "config" only',
+            JSON.stringify(consoleNode('R1').step) === '["config","console"]' && consoleNode('PC3').step === 'config'
+            && /"console" — строки, которые система вводит в консоль IOL/.test(consolePrompt),
+        JSON.stringify(consoleNode('R1')));
+        await dialog.locator('[data-prompt-tab="answer"]').first().click();
+        await dialog.locator('[data-prompt-answer]').fill(answer([
+            consoleStep,
+            {id: 'vpcs', title: 'консоль VPCS', node: 'PC3', console: 'show ip'},
+            {id: 'both', title: 'оба поля', node: 'R1', config: 'ip routing', console: 'show clock'},
+            {id: 'help', title: 'справка', node: 'R1', console: 'show ?'},
+            {id: 'reload', title: 'перезагрузка', node: 'R1', console: 'write memory\nreload'},
+            {id: 'long', title: 'длинная строка', node: 'R1', console: 'end\n' + 'x'.repeat(251)},
+        ]));
+        const consoleCards = dialog.locator('[data-answer-step]');
+        const consoleCard = i => text(consoleCards.nth(i));
+        check('a console step is a card with "команды в консоли", its time and its commands, without problems',
+            /команды в консоли/.test(await consoleCard(0)) && /90 с/.test(await consoleCard(0))
+            && /crypto key generate rsa/.test(await consoleCard(0)) && !/не вводит|не для этого/.test(await consoleCard(0)),
+        await consoleCard(0));
+        check('the editor sees: console on VPCS, both fields, "?", reload and a line too long',
+            /поле console не для этого устройства/.test(await consoleCard(1)) && /не оба/.test(await consoleCard(2))
+            && /без «\?»/.test(await consoleCard(3)) && /без reload/.test(await consoleCard(4))
+            && /строка 2 команд в консоли длиннее 250/.test(await consoleCard(5)), await consoleCard(5));
+        await dialog.locator('[data-prompt-answer]').fill(answer([consoleStep]));
+        await dialog.locator('[data-prompt-apply="replace"]').click();
+        await until(async() => (await page.locator('dialog.ed-prompt-dialog').count()) === 0);
+        await block.locator('[data-fold-name="manual"]').click();
+        const fieldsOf = async() => block.locator('[data-step="0"] [data-stfield]').evaluateAll(l => l.map(x => x.dataset.stfield));
+        let consoleFields = await fieldsOf();
+        check('the manual fields of a console step: the kind of the step, the commands and the time',
+            consoleFields.includes('stmode') && consoleFields.includes('console') && consoleFields.includes('timeout')
+            && !consoleFields.includes('config'), consoleFields.join());
+        await block.locator('[data-step="0"] [data-stfield="stmode"]').selectOption('config');
+        consoleFields = await fieldsOf();
+        await page.locator('[data-act="save"]').click();
+        await until(async() => (await saved(page)) && (await saved(page)).setup);
+        def = await saved(page);
+        check('"startup-config lines" moves the commands to config and drops the time',
+            consoleFields.includes('config') && !consoleFields.includes('timeout') && def.setup[0].config === consoleStep.console
+            && !('console' in def.setup[0]) && !('timeout' in def.setup[0]), JSON.stringify(def.setup));
+        await block.locator('[data-step="0"] [data-stfield="stmode"]').selectOption('console');
+        await page.locator('[data-act="save"]').click();
+        await until(async() => (await saved(page)) && (await saved(page)).setup[0].console);
+        def = await saved(page);
+        check('"commands in the console" moves them back', def.setup[0].console === consoleStep.console
+            && !('config' in def.setup[0]), JSON.stringify(def.setup));
+
         // ---- The checks prompt of an activity names the setup of its lab without the code.
         await page.goto(`${BASE}/checksform.ru.own.html${MIN}`);
         await page.locator('[data-act="checksprompt"]').click();
@@ -350,6 +414,82 @@ const saved = page => page.evaluate(() => JSON.parse(JSON.stringify(window.__stu
         def = await saved(page);
         check('the answer replaces that step only', def.setup.length === 2 && def.setup[0].id === 'web'
             && /apt-get update/.test(def.setup[0].run) && def.setup[1].id === 'motd', JSON.stringify(def.setup));
+
+        // ---- The values of the student (a manager with setup-vars, docs/lab-setup/README.md §15).
+        await page.goto(`${BASE}/editor.ru.setup-vars.html${MIN}`);
+        await block.waitFor();
+        const vars = block.locator('[data-region="setupvars"]');
+        check('the block lists the values of the student with their kind',
+            /Значения студента/.test(await text(vars)) && /\{\{var\.pw\}\} — пароль, 8 символов \(alnum\)/.test(await text(vars))
+            && /\{\{var\.keeper\}\} — устройство, одно из: PC1, PC2/.test(await text(vars)), await text(vars));
+        check('steps that take the values have no problems; the step on a value shows its devices',
+            (await block.locator('.ed-setup-card.bad').count()) === 0
+            && /PC1, PC2/.test(await text(block.locator('[data-setup-step]').nth(1))));
+        await block.locator('[data-fold-name="manual"]').click();
+        const keeper = block.locator('[data-step="1"] [data-stfield="node"]');
+        check('the device of a step offers the value of type node, and the step keeps its script',
+            await keeper.inputValue() === '{{var.keeper}}'
+            && (await keeper.locator('option').evaluateAll(l => l.map(x => x.value))).includes('{{var.keeper}}')
+            && (await block.locator('[data-step="1"] [data-stfield="run"]').count()) === 1);
+        await block.locator('[data-act="setupprompt"]').click();
+        const varsPrompt = await dialog.locator('[data-prompt-text]').inputValue();
+        check('the prompt describes the values and carries those of the lab with the steps',
+            /## Значения студента/.test(varsPrompt) && /"vars": \{\s*"pw"/.test(varsPrompt)
+            && /"node": "\{\{var\.keeper\}\}"/.test(varsPrompt));
+        await dialog.locator('[data-prompt-tab="answer"]').first().click();
+        const withVars = (v, steps) => '```json\n' + JSON.stringify({vars: v, setup: steps}) + '\n```';
+        await dialog.locator('[data-prompt-answer]').fill(withVars({pw: {type: 'password', length: 12}},
+            [{id: 'bad', title: 'Bad', node: 'PC1', run: 'echo {{var.nope}} {{var.PW}}'}]));
+        check('the answer: an unknown value and a misspelt one are problems of its card',
+            /в лабе нет значения nope/.test(await text(dialog.locator('[data-answer-step]').first()))
+            && /\{\{var\.PW\}\} — не значение/.test(await text(dialog.locator('[data-answer-step]').first())));
+        await dialog.locator('[data-prompt-answer]').fill(withVars(
+            {pw: {type: 'password', length: 12}, host: {type: 'node', from: ['PC1', 'R1']}, port: {type: 'int', min: 2000,
+                max: 2999}},
+            [{id: 'f', title: 'File', node: 'PC1', run: 'echo {{var.pw}} {{var.port}} > /root/f'},
+                {id: 'mixed', title: 'Mixed', node: '{{var.host}}', run: 'true'}]));
+        check('a value of type node with devices that take different steps is a problem',
+            /должны принимать один и тот же шаг/.test(await text(dialog.locator('[data-answer-step]').nth(1))));
+        await dialog.locator('[data-prompt-answer]').fill(withVars(
+            {pw: {type: 'password', length: 12}, port: {type: 'int', min: 2000, max: 2999}},
+            [{id: 'f', title: 'File', node: 'PC1', run: 'echo {{var.pw}} {{var.port}} > /root/f'}]));
+        await dialog.locator('[data-prompt-validate]').click();
+        await until(async() => /Менеджер|менеджер/.test(await text(dialog.locator('[data-prompt-checked]'))));
+        const asked = await page.evaluate(() => window.__stub.editor.setupValidated.length);
+        await dialog.locator('[data-prompt-apply="replace"]').click();
+        await page.locator('[data-act="save"]').click();
+        await until(async() => (await saved(page)) && (await saved(page)).vars && (await saved(page)).vars.port);
+        def = await saved(page);
+        check('"Replace the setup" takes the steps and the values of the answer in one change',
+            asked > 0 && def.setup.length === 1 && JSON.stringify(Object.keys(def.vars).sort()) === '["port","pw"]'
+            && def.vars.pw.length === 12 && def.format === 'gns3lab.lab/2', JSON.stringify(def.vars));
+        await page.locator('[data-act="undo"]').click();
+        await page.locator('[data-act="save"]').click();
+        await until(async() => (await saved(page)).vars && (await saved(page)).vars.keeper);
+        check('"Undo" brings back the steps and the values together',
+            (await saved(page)).setup.length === 2 && !!(await saved(page)).vars.keeper);
+        await block.locator('[data-fold-name="vars"]').click();
+        const varsJson = block.locator('[data-setupvars]');
+        await varsJson.fill('["pw"]');
+        await varsJson.press('Tab');
+        check('values that are not an object of objects are refused with a message',
+            /не объект JSON/.test(await text(page.locator('[data-region="setupfielderror"]'))));
+        await varsJson.fill('{"pw": {"type": "password", "length": 3}}');
+        await varsJson.press('Tab');
+        check('the editor sees a wrong value and the steps that lose theirs',
+            /pw: длина — целое число от 4 до 64/.test(await text(vars))
+            && /в лабе нет значения keeper/.test(await text(block.locator('[data-setup-step]').nth(1))));
+
+        // ---- The lab page: the values of the student for an observer, never for the student.
+        await page.goto(`${BASE}/index.ru.html${Q}observer&labvars`);
+        const labVars = page.locator('[data-region="labvars"]');
+        await until(async() => labVars.isVisible(), 8000);
+        check('the observer sees the values of the student as text',
+            /Значения студента: keeper = MGR2, pw = k7RmP2xa/.test(await text(labVars)));
+        await page.goto(`${BASE}/index.ru.html${Q}fast&labvars`);
+        await page.locator('[data-region="start"]').click();
+        await until(async() => /запущена|Работает/i.test(await raw(page.locator('[data-region="status"]'))), 8000);
+        check('the student: no values on the page (the server does not send them)', await labVars.isHidden());
 
         check('no errors on the pages', !errors.length, errors.join(' | '));
     } catch (err) {
