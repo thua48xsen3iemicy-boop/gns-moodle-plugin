@@ -802,9 +802,15 @@ class Con {
     }
 
     refit() {
-        if (!this.term || !this.host.isConnected) return;
+        if ((!this.vnc && !this.term) || !this.host.isConnected) return;
         cancelAnimationFrame(this.raf);
         this.raf = requestAnimationFrame(() => {
+            if (this.vnc) {
+                if (!this.win?.classList.contains('anim') && this.viewport.offsetWidth && this.viewport.offsetHeight) {
+                    this.conn?.refitViewport();
+                }
+                return;
+            }
             if (this.viewport.offsetWidth > 40 && this.viewport.offsetHeight > 30) {
                 try {
                     this.fit.fit();
@@ -1674,11 +1680,13 @@ export class Consoles {
         w.style.transform = '';
         w.style.opacity = '';
         w.style.zIndex = ++this.zTop;
-        setTimeout(() => {
+        // The browser can start the CSS transition later than the JS that sets it up.
+        Promise.allSettled(w.getAnimations().map(animation => animation.finished)).then(() => {
+            if (c.win !== w || w.style.transform) return;
             w.classList.remove('anim');
             c.refit();
             c.focus();
-        }, this.stage.reduced ? 0 : 270);
+        });
         this.active = c.key;
         this.markFocus();
     }

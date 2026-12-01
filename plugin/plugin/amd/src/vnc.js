@@ -356,6 +356,16 @@ export class VncConnection {
     }
 
     /**
+     * Recalculates the local scale after a layout animation. A CSS transform can change the measured viewport
+     * without notifying noVNC's ResizeObserver once the animation ends.
+     */
+    refitViewport() {
+        if (this.link) {
+            this.link.rfb.scaleViewport = true;
+        }
+    }
+
+    /**
      * The server asks for what the lab does not have (a password) or refuses: nothing to retry.
      *
      * @param {object} link the current connection

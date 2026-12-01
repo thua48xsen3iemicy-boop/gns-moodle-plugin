@@ -9,7 +9,7 @@
  * Playwright and reads what reached the RFB server from GET /mock/vnc/<node_id>. Screenshots go to the directory of
  * --shots (default dist/shots).
  *
- *   cd plugin/devtools/ui-harness && npm install && node check_vnc.js [--shots <dir>]
+ *   cd plugin/devtools/ui-harness && npm install && node check_vnc.js [--min] [--shots <dir>]
  *
  * Environment: PYTHON (default python3). Playwright with Chromium must be installed (require('playwright')).
  * The exit code is the number of failed checks.
@@ -25,6 +25,7 @@ const PORTS = {mock: 18090, slot: 18091, page: 18123};
 const BASE = `http://127.0.0.1:${PORTS.page}`;
 const PVE1 = '6b1f3c2e-4a7d-4e5b-9c10-000000000011'; // the node with console_type vnc in the demo lab
 const R1 = '6b1f3c2e-4a7d-4e5b-9c10-000000000002'; // a node with a text console
+const MIN = process.argv.includes('--min') ? '&min' : '';
 const shotArg = process.argv.indexOf('--shots');
 const SHOTS = path.resolve(shotArg > 0 ? process.argv[shotArg + 1] : path.join(__dirname, 'dist/shots'));
 
@@ -141,7 +142,7 @@ const openConsole = async(page, id) => {
                 problems.push('console: ' + m.text());
             }
         });
-        await page.goto(`${BASE}/index.en.html?fast`);
+        await page.goto(`${BASE}/index.en.html?fast${MIN}`);
         await startLab(page);
         await openConsole(page, PVE1);
 
@@ -269,6 +270,24 @@ const openConsole = async(page, id) => {
             if (mode !== 'panel') {
                 await page.screenshot({path: path.join(SHOTS, `3-${mode}.png`)});
             }
+            if (mode === 'windows') {
+                const win = page.locator(`.win[data-id="${PVE1}"]`);
+                const before = await canvas.boundingBox();
+                const resizeCount = (await screenOf()).counts.resize;
+                await win.locator('[data-min]').click();
+                await win.waitFor({state: 'hidden'});
+                await openConsole(page, PVE1);
+                await win.and(page.locator(':not(.anim)')).waitFor({state: 'visible'});
+                const fillsWindow = await until(async() => {
+                    const after = await canvas.boundingBox();
+                    return after && Math.abs(after.width - before.width) <= 1 && Math.abs(after.height - before.height) <= 1;
+                }, 2500);
+                check('the restored window scales the current screen back to its original size', !!fillsWindow,
+                    JSON.stringify({before, after: await canvas.boundingBox()}));
+                check('minimizing and restoring kept the framebuffer and connection',
+                    near(await pixel(page, 60, 30), [235, 235, 16]) && (await screenOf()).counts.resize === resizeCount
+                    && (await page.evaluate(() => window.__stub.tickets)) === tickets);
+            }
         }
         check('switching the arrangement did not reconnect', (await page.evaluate(() => window.__stub.tickets)) === tickets);
 
@@ -317,7 +336,7 @@ const openConsole = async(page, id) => {
         // ---- the teacher: the screen, view only (noVNC viewOnly; the gateway passes the frames, manager CONTRACTS §6)
         const teacher = await browser.newContext({viewport: {width: 1440, height: 860}});
         const view = await teacher.newPage();
-        await view.goto(`${BASE}/index.en.html?observer`);
+        await view.goto(`${BASE}/index.en.html?observer${MIN}`);
         await view.locator(`.node[data-node="${PVE1}"].st-started`).waitFor();
         await openConsole(view, PVE1);
         check('the teacher sees the screen of the student',
@@ -340,7 +359,7 @@ const openConsole = async(page, id) => {
         // ---- a phone: hold the node, drag to "Console" in the wheel, let go; the screen is in the sheet
         const phone = await browser.newContext({viewport: {width: 390, height: 800}, hasTouch: true, isMobile: true, deviceScaleFactor: 2});
         const mobile = await phone.newPage();
-        await mobile.goto(`${BASE}/index.en.html?fast`);
+        await mobile.goto(`${BASE}/index.en.html?fast${MIN}`);
         await startLab(mobile);
         const cdp = await phone.newCDPSession(mobile);
         const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y}]});
