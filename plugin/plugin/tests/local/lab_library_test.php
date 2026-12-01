@@ -225,6 +225,42 @@ final class lab_library_test extends \advanced_testcase {
         $this->assertSame(1, (int) $labs[0]->published->version);
     }
 
+    public function test_list_shows_visible_courses_once_across_versions(): void {
+        global $DB;
+
+        [$labid, $definition] = $this->lab('Routing');
+        $first = lab_library::publish($labid, $definition);
+        $this->manager->with_lab_definitions('sha256:bbbb');
+        $second = lab_library::publish($labid, $definition);
+        $this->lab('Unused');
+
+        $generator = $this->getDataGenerator();
+        $routing = $generator->create_course(['fullname' => 'Routing & Switching', 'visible' => 1]);
+        $fundamentals = $generator->create_course(['fullname' => 'Network Fundamentals', 'visible' => 1]);
+        $hidden = $generator->create_course(['fullname' => 'Private Course', 'visible' => 0]);
+        $generator->create_module('gns3lab', ['course' => $routing->id, 'labversionid' => $first->id]);
+        $generator->create_module('gns3lab', ['course' => $routing->id, 'labversionid' => $second->id]);
+        $generator->create_module('gns3lab', ['course' => $fundamentals->id, 'labversionid' => $second->id]);
+        $generator->create_module('gns3lab', ['course' => $hidden->id, 'labversionid' => $first->id]);
+
+        [$lab] = lab_library::list_labs();
+        $this->assertSame(['Network Fundamentals', 'Private Course', 'Routing & Switching'], $lab->usagecourses);
+        $this->assertFalse($lab->usagehiddencourses);
+
+        $author = $generator->create_user();
+        $roleid = $DB->get_field('role', 'id', ['shortname' => lab_library::AUTHOR_ROLE], MUST_EXIST);
+        role_assign($roleid, $author->id, \context_system::instance());
+        $this->setUser($author);
+        [$lab, $unused] = lab_library::list_labs();
+
+        $this->assertSame(4, $lab->usage);
+        $this->assertSame(['Network Fundamentals', 'Routing & Switching'], $lab->usagecourses);
+        $this->assertTrue($lab->usagehiddencourses);
+        $this->assertSame(0, $unused->usage);
+        $this->assertSame([], $unused->usagecourses);
+        $this->assertFalse($unused->usagehiddencourses);
+    }
+
     public function test_user_lab_ids_are_created_or_edited_labs(): void {
         $author = $this->getDataGenerator()->create_user();
         $coauthor = $this->getDataGenerator()->create_user();

@@ -48,6 +48,10 @@ $mylabs = [];
 $otherlabs = [];
 foreach ($alllabs as $lab) {
     $mine = isset($mineids[(int) $lab->id]);
+    $usagecourses = $lab->usagecourses;
+    if ($lab->usagehiddencourses) {
+        $usagecourses[] = get_string('labusagehiddencourses', 'gns3lab');
+    }
     $row = [
         'name' => format_string($lab->name, true, ['context' => $context]),
         'tags' => array_map(fn($t) => [
@@ -58,6 +62,7 @@ foreach ($alllabs as $lab) {
         'published' => $lab->published ? (int) $lab->published->version : 0,
         'hasdraft' => $lab->draft !== null && $lab->published !== null,
         'usage' => $lab->usage,
+        'usagecourses' => implode("\n", $usagecourses),
         'modified' => userdate($lab->timemodified, get_string('strftimedatetimeshort', 'langconfig')),
         'editorurl' => (new \core\url('/mod/gns3lab/editor.php', ['id' => $lab->id]))->out(false),
         'editurl' => (new \core\url('/mod/gns3lab/labedit.php', ['id' => $lab->id]))->out(false),

@@ -6253,3 +6253,13 @@ from{transform:translateY(40%);opacity:.3}
 .gns3lab-library-others > summary {
     cursor: pointer;
 }
+
+.tooltip.gns3lab-usage-tooltip {
+    --bs-tooltip-max-width: min(22rem, calc(100vw - 2rem));
+}
+
+.gns3lab-usage-tooltip .tooltip-inner {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    text-align: start;
+}

@@ -405,6 +405,7 @@ $string['labsettings'] = 'Lab';
 $string['labtags'] = 'Tags';
 $string['labtags_help'] = 'Tags help to find labs in the library, for example: ospf, vlan, first year.';
 $string['labusage'] = 'Activities';
+$string['labusagehiddencourses'] = 'Some course names are unavailable.';
 $string['labversion'] = 'Version';
 $string['labversioncurrent'] = '{$a} (chosen now)';
 $string['labversionmissing'] = 'This lab version is no longer in the library.';

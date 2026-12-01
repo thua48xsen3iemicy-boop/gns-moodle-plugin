@@ -334,10 +334,10 @@ class lab_library {
     }
 
     /**
-     * Labs of the library with their tags, versions and how many activities use them.
+     * Labs of the library with their tags, versions and course usage.
      *
      * @param string $tag only labs with this tag, empty for all
-     * @return \stdClass[] labs with tags (string[]), draft (\stdClass|null), published (\stdClass|null), usage
+     * @return \stdClass[] labs with tags, draft, published, usage count, visible course names and a hidden courses flag
      */
     public static function list_labs(string $tag = ''): array {
         global $DB;
@@ -347,7 +347,14 @@ class lab_library {
             return [];
         }
         $tags = core_tag_tag::get_items_tags('mod_gns3lab', self::TAG_ITEMTYPE, array_keys($labs));
-        $usage = self::usage(array_keys($labs));
+        $usage = self::usage_by_course(array_keys($labs));
+        $courseids = [];
+        foreach ($usage as $counts) {
+            foreach (array_keys($counts) as $courseid) {
+                $courseids[$courseid] = $courseid;
+            }
+        }
+        $coursenames = self::visible_course_names($courseids);
         $versions = $DB->get_records(
             'gns3lab_lab_versions',
             null,
@@ -358,7 +365,15 @@ class lab_library {
             $lab->tags = array_values(array_map(fn($t) => $t->get_display_name(false), $tags[$lab->id] ?? []));
             $lab->draft = null;
             $lab->published = null;
-            $lab->usage = $usage[$lab->id] ?? 0;
+            $counts = $usage[$lab->id] ?? [];
+            $lab->usage = array_sum($counts);
+            $lab->usagecourses = [];
+            foreach (array_keys(array_intersect_key($counts, $coursenames)) as $courseid) {
+                $lab->usagecourses[] = $coursenames[$courseid];
+            }
+            $lab->usagehiddencourses = count($lab->usagecourses) < count($counts);
+            \core_collator::asort($lab->usagecourses);
+            $lab->usagecourses = array_values($lab->usagecourses);
         }
         foreach ($versions as $version) {
             if (isset($labs[$version->labid])) {
@@ -381,20 +396,70 @@ class lab_library {
      * @return array<int, int> lab id => activities
      */
     public static function usage(array $labids): array {
+        return array_map('array_sum', self::usage_by_course($labids));
+    }
+
+    /**
+     * Counts activities per lab and course, across all versions of the same lab.
+     *
+     * @param int[] $labids lab ids
+     * @return array<int, array<int, int>> lab id => course id => activities
+     */
+    private static function usage_by_course(array $labids): array {
         global $DB;
 
         if (!$labids) {
             return [];
         }
         [$insql, $params] = $DB->get_in_or_equal($labids);
-        return array_map('intval', $DB->get_records_sql_menu(
-            "SELECT v.labid, COUNT(g.id)
+        $records = $DB->get_recordset_sql(
+            "SELECT v.labid, g.course, COUNT(g.id) AS activitycount
                FROM {gns3lab_lab_versions} v
                JOIN {gns3lab} g ON g.labversionid = v.id
               WHERE v.labid $insql
-           GROUP BY v.labid",
+           GROUP BY v.labid, g.course",
             $params
-        ));
+        );
+        $usage = [];
+        foreach ($records as $record) {
+            $usage[$record->labid][$record->course] = (int) $record->activitycount;
+        }
+        $records->close();
+        return $usage;
+    }
+
+    /**
+     * Plain-text course names that the current user can see in Moodle.
+     *
+     * @param int[] $courseids course ids
+     * @return array<int, string> course id => name
+     */
+    private static function visible_course_names(array $courseids): array {
+        global $DB;
+
+        if (!$courseids) {
+            return [];
+        }
+        [$insql, $params] = $DB->get_in_or_equal($courseids, SQL_PARAMS_NAMED);
+        $contextfields = \context_helper::get_preload_record_columns_sql('ctx');
+        $courses = $DB->get_records_sql(
+            "SELECT c.id, c.category, c.visible, c.fullname, c.shortname, $contextfields
+               FROM {course} c
+          LEFT JOIN {context} ctx ON ctx.instanceid = c.id AND ctx.contextlevel = :contextlevel
+              WHERE c.id $insql",
+            $params + ['contextlevel' => CONTEXT_COURSE]
+        );
+        $names = [];
+        foreach ($courses as $course) {
+            \context_helper::preload_from_record($course);
+            if (\core_course_category::can_view_course_info($course)) {
+                $name = format_string(get_course_display_name_for_list($course), true, [
+                    'context' => \context_course::instance($course->id),
+                ]);
+                $names[$course->id] = html_entity_decode(strip_tags($name), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            }
+        }
+        return $names;
     }
 
     /**

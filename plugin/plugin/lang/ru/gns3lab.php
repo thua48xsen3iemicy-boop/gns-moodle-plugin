@@ -405,6 +405,7 @@ $string['labsettings'] = 'Лаба';
 $string['labtags'] = 'Метки';
 $string['labtags_help'] = 'Метки помогают находить лабы в библиотеке, например: ospf, vlan, первый курс.';
 $string['labusage'] = 'Активности';
+$string['labusagehiddencourses'] = 'Названия некоторых курсов недоступны.';
 $string['labversion'] = 'Версия';
 $string['labversioncurrent'] = '{$a} (выбрана сейчас)';
 $string['labversionmissing'] = 'Этой версии лабы уже нет в библиотеке.';
