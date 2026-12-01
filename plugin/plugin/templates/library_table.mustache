@@ -20,14 +20,14 @@
 
     Context variables required for this template:
     * labs - labs: name, tags [{name, url}], author, published (version or 0), hasdraft, usage, modified,
-      editorurl, editurl, deleteurl (missing when activities use the lab)
+      usagecourses (tooltip text or empty), editorurl, editurl, deleteurl (missing when activities use the lab)
     * showauthor - show the author column
 
     Example context (json):
     {
         "labs": [{"name": "OSPF, three areas", "tags": [{"name": "ospf", "url": "#"}], "author": "Anna Petrova",
-                  "published": 2, "hasdraft": true, "usage": 3, "modified": "17/10/26, 12:00", "editorurl": "#",
-                  "editurl": "#"}],
+                  "published": 2, "hasdraft": true, "usage": 3, "usagecourses": "Network fundamentals\nRouting",
+                  "modified": "17/10/26, 12:00", "editorurl": "#", "editurl": "#"}],
         "showauthor": true
     }
 }}
@@ -55,7 +55,13 @@
                 {{^published}}<span class="badge bg-warning text-dark">{{#str}}labnotpublished, mod_gns3lab{{/str}}</span>{{/published}}
                 {{#hasdraft}}<span class="badge bg-info text-dark">{{#str}}labhasdraft, mod_gns3lab{{/str}}</span>{{/hasdraft}}
             </td>
-            <td>{{usage}}</td>
+            <td>
+                {{#usagecourses}}
+                <button type="button" class="btn btn-link p-0 align-baseline" data-bs-toggle="tooltip"
+                        data-bs-custom-class="gns3lab-usage-tooltip" title="{{.}}">{{usage}}</button>
+                {{/usagecourses}}
+                {{^usagecourses}}{{usage}}{{/usagecourses}}
+            </td>
             <td>{{modified}}</td>
             <td class="text-nowrap">
                 <a class="btn btn-sm btn-secondary" href="{{editorurl}}">{{#str}}labeditor, mod_gns3lab{{/str}}</a>
