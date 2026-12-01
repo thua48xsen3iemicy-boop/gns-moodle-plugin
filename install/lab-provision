@@ -17,10 +17,15 @@ set -euo pipefail
 umask 077
 # pct creates /var/lib/lxc/<vmid> with the umask it inherits: under 077 the directory is 0700 and an
 # unprivileged CT cannot open its rootfs ("Failed to open /var/lib/lxc/<vmid>/rootfs: Permission denied").
-# 'pct exec' never gets the terminal: with a terminal on stdin lxc-attach gives the command a pty, and a
-# CT that is still booting may hang it up, so the command dies of SIGHUP (exit 129) at random.
+# 'pct exec' never gets the terminal: lxc-attach gives the command a pty when any of stdin, stdout or
+# stderr is a terminal, and the CT may hang that pty up, so the command dies of SIGHUP (exit 129).
+# stdin comes from /dev/null, stdout and stderr go through pipes; pipefail keeps the exit status of pct.
 pct() {
-  if [[ ${1:-} == exec ]]; then (umask 022; command pct "$@" </dev/null); else (umask 022; command pct "$@"); fi
+  if [[ ${1:-} == exec ]]; then
+    (umask 022; set -o pipefail; { command pct "$@" </dev/null 2>&1 >&3 3>&- | cat >&2; } 3>&1 | cat)
+  else
+    (umask 022; command pct "$@")
+  fi
 }
 
 CONF=${LAB_CONF:-/mnt/pve/cfs/secrets/lab.conf}
