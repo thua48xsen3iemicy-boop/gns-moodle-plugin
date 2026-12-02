@@ -149,7 +149,7 @@ def ticket_busy_cpus(nodes, images) -> int:
     return total
 
 
-def check(lab, images: dict, limits, *, overhead_mb: int = 1024) -> LabDef:
+def check(lab, images: dict, limits, *, overhead_mb: int = 1024, resolved_images=None) -> LabDef:
     """Validate and normalize a definition. Raises LabInvalid with every problem found."""
     problems, warnings = [], []
 
@@ -203,7 +203,8 @@ def check(lab, images: dict, limits, *, overhead_mb: int = 1024) -> LabDef:
             problem(f"{path}.name", "duplicate_name", name)
             ok = False
         image_id = node.get("image")
-        image = images.get(image_id) if isinstance(image_id, str) else None
+        resolved = resolved_images[i] if resolved_images is not None else image_id
+        image = images.get(resolved) if isinstance(image_id, str) else None
         if image_id is None:
             problem(f"{path}.image", "required")
         elif image is None:

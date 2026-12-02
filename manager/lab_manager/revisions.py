@@ -117,10 +117,10 @@ async def catalog(conn, configured, bindings=None):
 
 def check_project(lab, images, bindings, limits, overhead, workspace=None):
     """Validate concrete devices, keeping the published hash in the namespace of the library document."""
-    if not isinstance(lab.get("nodes"), list) or not all(isinstance(n, dict) for n in lab["nodes"]):
+    if not bindings or not isinstance(lab.get("nodes"), list) or not all(isinstance(n, dict) for n in lab["nodes"]):
         return labdef.check(lab, images, limits, overhead_mb=overhead)
     saved = {n["name"]: n["image"] for n in workspace["definition"]["nodes"]} if workspace else {}
-    nodes = []
+    selected = []
     for node in lab["nodes"]:
         ref = node.get("image")
         binding = bindings.get(ref) if isinstance(ref, str) else None
@@ -129,8 +129,8 @@ def check_project(lab, images, bindings, limits, overhead, workspace=None):
             pinned = saved.get(node["name"])
             if pinned in bindings and bindings[pinned].family == binding.family:
                 chosen = pinned
-        nodes.append(dict(node, image=chosen) if binding else node)
-    checked = labdef.check(dict(lab, nodes=nodes), images, limits, overhead_mb=overhead)
+        selected.append(chosen)
+    checked = labdef.check(lab, images, limits, overhead_mb=overhead, resolved_images=selected)
     logical_nodes = []
     for raw, pinned in zip(lab["nodes"], checked.definition["nodes"], strict=True):
         logical = dict(pinned, image=raw["image"])

@@ -414,3 +414,21 @@ async def test_file_catalog_lab_chooses_new_base_only_for_new_project(tmp_path, 
             await revisions.register(conn, configured)
         assert await disk(1) == "debian12.qcow2"
         assert await disk(2) == "debian-r2.qcow2"
+
+
+def test_resolving_images_preserves_the_input_size_limit_and_published_hash(monkeypatch):
+    from lab_manager import labdef, revisions
+    from lab_manager.config import SiteLimits
+    from test_derived import catalog, lab
+
+    document = lab()
+    base = catalog()["debian12"]
+    revision = base.model_copy(update={"id": "rev-example-with-a-long-name", "uplink_port": 0})
+    images = {base.id: base, revision.id: revision}
+    expected = labdef.check(document, images, SiteLimits()).lab_def
+    monkeypatch.setattr(labdef, "MAX_SIZE", len(labdef.canonical(document).encode()))
+    checked = revisions.check_project(document, images, {base.id: revisions.Binding(base.id, revision.id, None)},
+                                      SiteLimits(), 1024)
+    assert checked.lab_def == expected
+    assert checked.definition["nodes"][0]["image"] == revision.id
+    assert checked.definition["nodes"][0]["uplink_port"] == 0
