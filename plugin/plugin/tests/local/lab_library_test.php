@@ -67,6 +67,26 @@ final class lab_library_test extends \advanced_testcase {
         $this->assertFalse(has_capability('mod/gns3lab:managelabs', \context_system::instance(), $nobody));
     }
 
+    public function test_inventory_counts_drafts_and_published_versions_and_releases_an_unused_base(): void {
+        $this->manager->with_info(['images', 'lab_definitions', 'image-revisions']);
+        $this->manager->on('GET', '/api/v1/image-revisions', 200, ['ids' => ['cisco-iou-l3', 'old-debian']]);
+        $this->manager->on('POST', '/api/v1/image-revisions/usage', 200, ['ok' => true]);
+        [$labid, $def] = $this->lab();
+        lab_library::publish($labid, $def);
+        lab_library::save_draft($labid, $def);
+        (new \mod_gns3lab\task\report_image_uses())->execute();
+        [$request] = $this->manager->requests_to('POST', '/api/v1/image-revisions/usage');
+        $this->assertSame(['cisco-iou-l3' => 2, 'old-debian' => 0], $request['body']['uses']);
+        $this->assertSame(['old-debian' => true], lab_library::withdrawn_images());
+    }
+
+    public function test_withdrawn_revision_cannot_return_from_a_stale_editor(): void {
+        [$labid, $def] = $this->lab();
+        set_config('withdrawnimages', json_encode([$def['nodes'][0]['image'] => true]), 'gns3lab');
+        $this->expectException(\moodle_exception::class);
+        lab_library::save_draft($labid, $def);
+    }
+
     public function test_a_new_lab_has_an_empty_draft(): void {
         [$labid] = $this->lab();
 

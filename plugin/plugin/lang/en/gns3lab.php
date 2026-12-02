@@ -1382,3 +1382,6 @@ $string['labvars'] = 'Values of the student: {$a}';
 $string['labvars_help'] = 'Drawn for this lab of the student (the lab\'s setup takes them). The student does not see them.';
 $string['setupoutput_note'] = 'The end of what the step wrote: up to the last 4000 characters of each stream.';
 $string['setupoutput_title'] = 'Output of the setup step "{$a->step}" on {$a->node}';
+
+$string['taskimageuses'] = 'Report retired image usage';
+$string['imagewithdrawn'] = 'Image {$a} has been withdrawn. Select its current version.';

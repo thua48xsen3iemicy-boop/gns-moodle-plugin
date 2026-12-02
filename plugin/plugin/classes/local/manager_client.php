@@ -226,6 +226,16 @@ class manager_client {
         return $images;
     }
 
+    /** Retired revision IDs for a full inventory of this site's library. */
+    public function retired_image_ids(): array {
+        return $this->expect_object($this->request('GET', '/api/v1/image-revisions'))->ids;
+    }
+
+    /** Report the number of stored versions that use each retired revision. */
+    public function report_image_uses(array $uses): void {
+        $this->request('POST', '/api/v1/image-revisions/usage', ['uses' => (object)$uses]);
+    }
+
     /**
      * Checks a lab definition without storing it (MANAGER_REQUESTS П12).
      *
