@@ -93,6 +93,7 @@ class check_runs {
                 'timefinished' => 0,
                 'checksdef' => null,
                 'trial' => $trial ? 1 : 0,
+                'checksrevision' => (int) ($instance->checksrevision ?? 0),
             ];
             $row->id = $DB->insert_record(self::TABLE, $row);
         }
@@ -256,12 +257,17 @@ class check_runs {
      *
      * @param int $instanceid gns3lab id
      * @param int $userid owner of the lab
+     * @param int|null $revision limit to the displayed revision, null for the complete history
      * @return \stdClass[]
      */
-    public static function rows(int $instanceid, int $userid): array {
+    public static function rows(int $instanceid, int $userid, ?int $revision = null): array {
         global $DB;
 
-        return array_values($DB->get_records(self::TABLE, ['gns3labid' => $instanceid, 'userid' => $userid], 'id DESC'));
+        $conditions = ['gns3labid' => $instanceid, 'userid' => $userid];
+        if ($revision !== null) {
+            $conditions['checksrevision'] = $revision;
+        }
+        return array_values($DB->get_records(self::TABLE, $conditions, 'id DESC'));
     }
 
     /**
@@ -293,6 +299,7 @@ class check_runs {
 
         return $DB->count_records(self::TABLE, [
             'gns3labid' => $instanceid, 'userid' => $userid, 'status' => 'done', 'outcome' => 'graded', 'trial' => 0,
+            'checksrevision' => $DB->get_field('gns3lab', 'checksrevision', ['id' => $instanceid], MUST_EXIST),
         ]);
     }
 
@@ -315,6 +322,8 @@ class check_runs {
         // A teacher's trial run is no attempt and goes into no gradebook.
         $params = ['labid' => $instance->id, 'status' => 'done', 'outcome' => 'graded', 'trial' => 0];
         $where = 'gns3labid = :labid AND status = :status AND outcome = :outcome AND trial = :trial';
+        $where .= ' AND checksrevision = (SELECT checksrevision FROM {gns3lab} WHERE id = :activityid)';
+        $params['activityid'] = $instance->id;
         if ($userid) {
             $where .= ' AND userid = :userid';
             $params['userid'] = $userid;

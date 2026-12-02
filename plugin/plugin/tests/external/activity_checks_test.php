@@ -23,7 +23,7 @@ use mod_gns3lab\tests\fake_manager;
 
 /**
  * Tests of the checks of the activity (docs/autochecks.md §12): the document goes with the start of a lab, an edit
- * reaches the live labs, a run by earlier checks is marked, checks that do not fit the lab refuse a check, a teacher's
+ * reaches the live labs, checks that do not fit the lab refuse a check, a teacher's
  * trial run spends no attempt, and the form asks the lab manager about the document.
  *
  * @package    mod_gns3lab
@@ -133,19 +133,13 @@ final class activity_checks_test extends \advanced_testcase {
         $this->assertCount(1, $this->manager->requests_to('POST', fake_manager::CHECKS));
     }
 
-    public function test_a_lab_on_an_earlier_version_is_checked_by_its_own_and_the_run_is_marked(): void {
+    public function test_a_session_that_cannot_apply_new_rules_cannot_award_a_grade(): void {
         $this->manager->on('PUT', fake_manager::CHECKS_DEFINITION, 422, ['error' => 'checks_invalid', 'message' => 'no',
             'problems' => [['path' => 'checks.scripts[0].node', 'code' => 'unknown_node', 'message' => 'PC1']]]);
-        $run = fake_manager::check_run('queued');
-        $run['checks_def'] = 'sha256:old';
-        $this->manager->on('POST', fake_manager::CHECKS, 202, $run);
         $this->setUser($this->student);
-
-        $result = $this->start_check();
-
-        $this->assertCount(1, $this->manager->requests_to('POST', fake_manager::CHECKS));
-        $this->assertTrue($result['runs'][0]['outdated']);
-        $this->assertFalse($result['runs'][0]['trial']);
+        $this->expectException(\moodle_exception::class);
+        $this->expectExceptionMessage(get_string('checksinvalid', 'gns3lab'));
+        $this->start_check();
     }
 
     public function test_checks_that_do_not_fit_the_lab_refuse_a_check(): void {
@@ -189,6 +183,12 @@ final class activity_checks_test extends \advanced_testcase {
     public function test_an_edit_of_the_checks_reaches_the_live_labs(): void {
         global $CFG;
         require_once($CFG->dirroot . '/mod/gns3lab/lib.php');
+        $this->setUser($this->student);
+        $this->manager->on('POST', fake_manager::CHECKS, 202, fake_manager::check_run('done', 'graded', 5));
+        $this->assertSame(1, $this->start_check()['attempts']['used']);
+        $putsbeforesave = count($this->manager->requests_to('PUT', fake_manager::CHECKS_DEFINITION));
+        $this->manager->with_activity_checks('sha256:edited');
+
         $live = fake_manager::session();
         $live['user_id'] = (int) $this->student->id;
         $stopped = fake_manager::session('stopped');
@@ -203,10 +203,16 @@ final class activity_checks_test extends \advanced_testcase {
         $this->runAdhocTasks(\mod_gns3lab\task\push_checks_definition::class);
 
         $puts = $this->manager->requests_to('PUT', fake_manager::CHECKS_DEFINITION);
-        $this->assertCount(1, $puts);
-        $this->assertSame('auto', $puts[0]['body']['checks']['network']);
+        $this->assertCount($putsbeforesave + 1, $puts);
+        $this->assertSame('auto', $puts[$putsbeforesave]['body']['checks']['network']);
         $this->assertSame([], $this->manager->requests_to('PUT', '/api/v1/sessions/s-0000000000000001/checks-definition'));
-        $this->assertSame('sha256:cccc', $this->hash()); // Asked of the lab manager: no form checked it here
+        $this->assertSame('sha256:edited', $this->hash());
+        $this->setUser($this->student);
+        $overview = get_checks::execute($this->lab->cmid);
+        $this->assertSame([], $overview['runs']);
+        $this->assertSame(0, $overview['attempts']['used']);
+        $grades = grade_get_grades($this->course->id, 'mod', 'gns3lab', $this->lab->id, $this->student->id);
+        $this->assertNull($grades->items[0]->grades[$this->student->id]->grade);
     }
 
     /**

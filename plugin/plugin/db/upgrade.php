@@ -312,5 +312,16 @@ function xmldb_gns3lab_upgrade($oldversion): bool {
         upgrade_mod_savepoint(true, 2026112901, 'gns3lab');
     }
 
+    if ($oldversion < 2026120200) {
+        foreach (['gns3lab' => 'checksdefhash', 'gns3lab_check_runs' => 'trial'] as $name => $previous) {
+            $table = new xmldb_table($name);
+            $field = new xmldb_field('checksrevision', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', $previous);
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+        }
+        upgrade_mod_savepoint(true, 2026120200, 'gns3lab');
+    }
+
     return true;
 }

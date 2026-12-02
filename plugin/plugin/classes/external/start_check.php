@@ -86,15 +86,18 @@ class start_check extends external_api {
             throw new \moodle_exception('sessionnotrunning', 'gns3lab');
         }
         // The activity's checks reach a lab started before they were changed (docs/autochecks.md §12).
-        session_checks::sync($instance, $session, $client);
-        if (!empty($session->checks_error)) {
+        if (!session_checks::sync($instance, $session, $client) || !empty($session->checks_error)) {
             throw new \moodle_exception('checksinvalid', 'gns3lab');
         }
         if (!session_data::has_feature($session, 'checks')) {
             throw new \moodle_exception('checksnotavailable', 'gns3lab');
         }
         check_runs::sync($instance, $userid, $client);
-        if (check_runs::pending((int) $instance->id, $userid, $session->session_id)) {
+        $pending = check_runs::pending((int) $instance->id, $userid, $session->session_id);
+        if ($pending) {
+            if ((int) $pending->checksrevision !== (int) $instance->checksrevision) {
+                throw new \moodle_exception('chk_running', 'gns3lab');
+            }
             return get_checks::overview($access, $userid, false, false);
         }
         // A teacher trying the checks in their own lab spends no attempt and gets no grade.
@@ -115,11 +118,19 @@ class start_check extends external_api {
             if ($e->remotecode === 'check_in_progress' && is_string($runid)) {
                 // A run this page did not record (an earlier answer was lost): follow it instead of a new one.
                 $run = $client->get_check($session->session_id, $runid);
+                // A recovered request may predate the edit. A second-resolution timestamp on the
+                // boundary cannot prove which rules the request used. Keep it out of the new grades.
+                if ($instance->checksrevision && strtotime($run->requested_at ?? '') <= $instance->checksrevision) {
+                    throw new \moodle_exception('chk_running', 'gns3lab');
+                }
             } else if ($e->remotecode === 'session_not_running') {
                 throw new \moodle_exception('sessionnotrunning', 'gns3lab');
             } else {
                 throw $e;
             }
+        }
+        if (checks::outdated($instance, $run->checks_def ?? null)) {
+            throw new \moodle_exception('checksinvalid', 'gns3lab');
         }
         check_runs::record($instance, $userid, $session->session_id, $run, (int) $USER->id, $trial);
         return get_checks::overview($access, $userid, false, false);

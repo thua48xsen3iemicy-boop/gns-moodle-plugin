@@ -72,7 +72,7 @@ class get_check_run extends external_api {
             throw new \moodle_exception('checksdisabled', 'gns3lab');
         }
         $row = check_runs::get((int) $instance->id, $userid, $runid);
-        if ($row === null) {
+        if ($row === null || (int) $row->checksrevision !== (int) $instance->checksrevision) {
             throw new \moodle_exception('checknotfound', 'gns3lab');
         }
         [$row, $run] = check_runs::refresh($instance, $row, \core\di::get(manager_client::class));

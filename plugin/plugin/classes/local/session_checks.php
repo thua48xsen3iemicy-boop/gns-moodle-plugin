@@ -21,7 +21,7 @@ namespace mod_gns3lab\local;
  * The lab gets the activity's checks when it starts and on every edit (task push_checks_definition). Before a check the
  * plugin looks once more: the session names the description it is checked by (checks_def, checks_source), and one that
  * differs from the activity's is replaced. A lab that runs an earlier version of the lab, where the activity's checks
- * do not fit, keeps its own: the run is shown as one by earlier checks.
+ * do not fit, keeps its own. The caller must refuse a graded run if synchronisation fails.
  *
  * @package    mod_gns3lab
  * @copyright  2026 mod_gns3lab contributors

@@ -84,16 +84,24 @@ function gns3lab_update_instance(stdClass $data, $mform = null): bool {
     gns3lab_prepare_view_settings($data);
     gns3lab_prepare_checks_settings($data);
     gns3lab_prepare_activity_checks($data, $mform);
-    $old = $DB->get_record('gns3lab', ['id' => $data->id], 'checksdef, checksdefhash', MUST_EXIST);
+    $transaction = $DB->start_delegated_transaction();
+    $old = gns3lab_lock_grading((int) $data->id);
+    $updated = (object) array_merge((array) $old, (array) $data);
+    $docchanged = (string) $old->checksdef !== (string) $updated->checksdef;
+    if ($docchanged && $old->checksdefhash && $updated->checksdefhash) {
+        // The manager hashes the canonical document independently of JSON formatting and object key order.
+        $docchanged = $old->checksdefhash !== $updated->checksdefhash;
+    }
+    $ruleschanged = $docchanged || \mod_gns3lab\local\checks::grading($old) != \mod_gns3lab\local\checks::grading($updated);
+    $data->checksrevision = $ruleschanged ? max(time(), (int) $old->checksrevision + 1) : $old->checksrevision;
     $DB->update_record('gns3lab', $data);
     if (property_exists($data, 'checksdef') && (string) $old->checksdef !== (string) $data->checksdef) {
         // The running labs of the activity get the new checks now, for the next check and the teacher's forecast.
         \mod_gns3lab\task\push_checks_definition::queue((int) $data->id);
     }
     // The grade type or the maximum may have changed: the item follows and the grades are computed again.
-    $instance = $DB->get_record('gns3lab', ['id' => $data->id], '*', MUST_EXIST);
-    $instance->cmidnumber = $data->cmidnumber ?? null;
-    gns3lab_update_grades($instance);
+    gns3lab_update_grades($data);
+    $transaction->allow_commit();
     return true;
 }
 
@@ -262,6 +270,19 @@ function gns3lab_get_user_grades(stdClass $gns3lab, int $userid = 0): array {
 }
 
 /**
+ * Serialises settings edits and gradebook writes on the same activity row inside the caller's transaction.
+ *
+ * @param int $id activity id
+ * @return stdClass locked activity with its current grading settings
+ */
+function gns3lab_lock_grading(int $id): stdClass {
+    global $DB;
+
+    $DB->execute('UPDATE {gns3lab} SET checksrevision = checksrevision WHERE id = :id', ['id' => $id]);
+    return $DB->get_record('gns3lab', ['id' => $id], '*', MUST_EXIST);
+}
+
+/**
  * Writes the grades of an activity to the gradebook.
  *
  * @param stdClass $gns3lab gns3lab record
@@ -269,15 +290,30 @@ function gns3lab_get_user_grades(stdClass $gns3lab, int $userid = 0): array {
  * @param bool $nullifnone a user without a graded run gets an empty grade
  */
 function gns3lab_update_grades(stdClass $gns3lab, int $userid = 0, bool $nullifnone = true): void {
-    if ((int) ($gns3lab->grade ?? 0) === 0) {
-        gns3lab_grade_item_update($gns3lab);
-    } else if ($grades = gns3lab_get_user_grades($gns3lab, $userid)) {
-        gns3lab_grade_item_update($gns3lab, $grades);
-    } else if ($userid && $nullifnone) {
-        gns3lab_grade_item_update($gns3lab, (object) ['userid' => $userid, 'rawgrade' => null]);
+    global $DB;
+
+    $transaction = $DB->start_delegated_transaction();
+    $instance = gns3lab_lock_grading((int) $gns3lab->id);
+    $instance->cmidnumber = $gns3lab->cmidnumber ?? null;
+    if ((int) $instance->grade === 0) {
+        gns3lab_grade_item_update($instance);
     } else {
-        gns3lab_grade_item_update($gns3lab);
+        $grades = gns3lab_get_user_grades($instance, $userid);
+        $clear = $userid && $nullifnone ? [$userid] : [];
+        if (!$userid && $instance->checksrevision) {
+            $clear = $DB->get_fieldset_select(
+                'gns3lab_check_runs',
+                'DISTINCT userid',
+                "gns3labid = ? AND checksrevision < ? AND trial = 0 AND outcome = 'graded'",
+                [$instance->id, $instance->checksrevision]
+            );
+        }
+        foreach ($clear as $id) {
+            $grades[$id] ??= (object) ['userid' => $id, 'rawgrade' => null, 'feedback' => ''];
+        }
+        gns3lab_grade_item_update($instance, $grades ?: null);
     }
+    $transaction->allow_commit();
 }
 
 /**
