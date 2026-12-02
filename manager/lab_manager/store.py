@@ -16,6 +16,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from .facts import differs
+from .revisions import REVISION_LOCK
 
 LIVE = ("queued", "starting", "running", "stopping")
 TERMINAL = ("stopped", "failed")
@@ -26,6 +27,10 @@ SESSION_FIELDS = {
 
 
 class CaptureConflict(RuntimeError):
+    pass
+
+
+class ImageWithdrawn(RuntimeError):
     pass
 
 
@@ -166,6 +171,7 @@ class Store:
                     active = await conn.execute("SELECT 1 FROM image_captures WHERE student_key = %s AND state = 'running'", (student_key,))
                     if await active.fetchone():
                         raise CaptureConflict("Workspace capture is running")
+                    await conn.execute("SELECT pg_advisory_xact_lock_shared(%s)", (REVISION_LOCK,))
                     if library_lab_id is not None:
                         # Returning to an earlier definition must still create a fresh project.
                         previous = await conn.execute("SELECT lab_key FROM workspaces WHERE site = %s AND user_id = %s AND library_lab_id = %s ORDER BY id DESC LIMIT 1", (site, user_id, library_lab_id))
@@ -207,6 +213,12 @@ class Store:
                                                (Jsonb(values), ws["id"]))
                     if ticket is None and ticket_factory is not None:
                         ticket = ticket_factory(str(ws["project_id"]), ws["project_name"], values)
+                    ids = [node["image"] for node in (definition or {}).get("nodes", [])]
+                    files = [node.get("image") for node in (ticket or {}).get("nodes", [])]
+                    blocked = await conn.execute("SELECT id FROM image_revisions WHERE sealed AND "
+                                                 "(id = ANY(%s) OR file = ANY(%s)) LIMIT 1", (ids, files))
+                    if await blocked.fetchone():
+                        raise ImageWithdrawn("Image has been withdrawn")
                     await conn.execute("UPDATE workspaces SET resource_snapshot = %s, ticket = %s WHERE id = %s",
                                        (Jsonb(snapshot) if snapshot else None,
                                         Jsonb(ticket) if ticket else None, ws["id"]))

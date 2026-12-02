@@ -239,3 +239,108 @@ async def test_segments_validate_images_and_session(tmp_path, dsn):
         assert "interface Ethernet0/0\n no shutdown\n ip address 192.168.10.254 255.255.255.0\n" in \
             nodes["R1"]["nvram_config"]
         assert "nvram_config" not in nodes["PC1"] and "nvram_config" not in nodes["SW1"]  # SW1 is a Linux switch
+
+
+async def test_old_labs_and_derived_disks_keep_their_base_after_rotation(tmp_path, dsn):
+    from lab_manager import revisions
+    from test_derived import catalog, lab
+
+    configured = catalog()
+    sites = limited_sites(images=["debian12"])
+    async with make_env(tmp_path, dsn, images=configured, sites=sites) as env:
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+            await conn.execute("INSERT INTO derived_images(id,site,file,base,base_file,base_sha256,sha256,size,"
+                               "author_user_id,title,library_lab_id,node) VALUES "
+                               "('d-ab','main','d-ab.qcow2','debian12','debian12.qcow2',%s,%s,123,1,'Prepared',1,'PC0')",
+                               ("sha256:" + "a"*64, "sha256:" + "b"*64))
+        before = await env.client.post("/api/v1/labs/validate", json={"lab": lab()})
+        configured["debian12"] = configured["debian12"].model_copy(update={"file": "debian-r2.qcow2",
+                                                                           "sha256": "sha256:" + "c"*64})
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+            await revisions.register(conn, configured)  # Restart with the same file.
+        public = (await env.client.get("/api/v1/images")).json()["images"]
+        current, = [i["id"] for i in public if not i.get("derived") and not i.get("retired")]
+        assert current != "debian12"
+        assert next(i for i in public if i["id"] == "debian12")["retired"]
+        assert (await env.client.post("/api/v1/labs/validate", json={"lab": lab()})).json() == before.json()
+        images = await env.services.derived.catalog("main")
+        assert images["d-ab"].derived["base_sha256"] == images["debian12"].sha256
+        for n, (identity, filename) in enumerate([("debian12", "debian12.qcow2"), (current, "debian-r2.qcow2")]):
+            definition = lab()
+            definition["nodes"][0]["image"] = identity
+            response = await start_def(env, definition, user_id=n + 1)
+            assert response.status_code == 201, response.text
+            session = await env.services.store.session(response.json()["session_id"])
+            workspace = await env.services.store.workspace(session["workspace_id"])
+            assert workspace["ticket"]["nodes"][0]["image"] == filename
+        report, = await revisions.collect(env.services)
+        assert report["retained"]["catalog_labs"] == ["cisco-3x2"]
+        assert report["retained"]["derived_images"] == report["retained"]["workspaces"] == 1
+
+
+async def test_collection_needs_every_inventory_and_retries_after_lost_reply(tmp_path, dsn, monkeypatch):
+    from unittest.mock import AsyncMock
+    from lab_manager import revisions
+    from lab_manager.images import ImageError
+    from test_derived import catalog, lab
+    import pytest
+
+    configured = catalog()
+    async with make_env(tmp_path, dsn, images=configured, sites=limited_sites(images=["debian12"])) as env:
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+        original = configured["debian12"]
+        configured["debian12"] = original.model_copy(update={"file": "next.qcow2", "sha256": "sha256:" + "f"*64})
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+        state = AsyncMock(side_effect=["referenced", "unused", "unused", TimeoutError("lost response"), "removed"])
+        monkeypatch.setattr(revisions, "file_state", state)
+        async def sweep():
+            report, = await revisions.collect(env.services, apply=True)
+            return report
+
+        assert "moodle" in (await sweep())["retained"]
+        for count in (1, 0):
+            r = await env.client.post("/api/v1/image-revisions/usage", json={"uses": {"debian12": count}})
+            assert r.status_code == 200
+            if count:
+                assert (await sweep())["retained"]["moodle"] == {"main": 1}
+        assert (await sweep())["retained"]["catalog_labs"] == ["cisco-3x2"]
+        # The operator has removed the last filesystem lab that names the old base.
+        (env.settings.labs_dir / "cisco-3x2").rename(tmp_path / "archived-test-lab")
+        assert (await sweep())["storage"] == "referenced"
+        assert (await sweep())["grace_days"] == 7
+        async with env.services.pool.connection() as conn:
+            await conn.execute("UPDATE image_revisions SET unused_since=now()-interval '8 days' WHERE id='debian12'")
+        assert (await sweep())["unavailable"] == "lost response"
+        assert (await start_def(env, lab())).status_code == 422
+        assert (await sweep())["storage"] == "removed"
+        assert await revisions.collect(env.services) == []
+        with pytest.raises(ImageError, match="withdrawn"):
+            async with env.services.pool.connection() as conn:
+                await revisions.register(conn, {"debian12": original})
+
+
+async def test_first_start_records_checksum_without_editing_catalog(tmp_path, dsn, monkeypatch):
+    from unittest.mock import AsyncMock
+    import pytest
+    from lab_manager import revisions
+    from lab_manager.images import ImageError
+
+    base = IMAGES["debian12"].model_copy(update={"sha256": None})
+    configured = {base.id: base}
+    async with make_env(tmp_path, dsn, images=configured) as env:
+        monkeypatch.setattr(revisions, "storage_node", AsyncMock(return_value="pve1"))
+        monkeypatch.setattr(env.services.agent, "base_digest",
+                            AsyncMock(side_effect=["sha256:" + "1" * 64, "sha256:" + "2" * 64]))
+        verified = await revisions.verified_catalog(env.services)
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, verified, env.settings.sites.values())
+        assert configured[base.id].sha256 is None
+        assert (await env.services.derived.catalog("main"))[base.id].sha256 == "sha256:" + "1" * 64
+        with pytest.raises(ImageError, match="immutable image"):
+            changed = await revisions.verified_catalog(env.services)
+            async with env.services.pool.connection() as conn:
+                await revisions.register(conn, changed)

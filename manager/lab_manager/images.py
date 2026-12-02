@@ -172,6 +172,12 @@ class SlotOptions(Strict):
 
 
 class Image(Strict):
+    _family: str | None = None
+
+    @property
+    def limit_id(self):
+        return self._family or (self.derived["base"] if self.derived else self.id)
+
     id: str = Field(pattern=IMAGE_ID_RE)
     title: str = Field(min_length=1, max_length=120)
     kind: Literal["iou", "qemu", "vpcs"]
@@ -337,7 +343,8 @@ class Image(Strict):
             **({"extra_consoles": {"max": MAX_EXTRA_CONSOLES}} if self.extra_consoles else {}),
             **({"os": self.os_public()} if self.os_public() else {}),
             **self.card(),
-            **({"derived": self.derived, "featured": self.featured, "retired": self.retired} if self.derived else {}),
+            **({"retired": self.retired} if self.retired or self.derived else {}),
+            **({"derived": self.derived, "featured": self.featured} if self.derived else {}),
         }
 
 

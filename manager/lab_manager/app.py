@@ -7,6 +7,7 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import timezone
+from typing import Annotated
 
 import psycopg
 from fastapi import Depends, FastAPI, Query, Request
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import VERSION, checks as checks_mod, labdef, labs as labs_mod, labvars
+from . import revisions
 from .derived import DerivedImages, register_routes
 from .agent_client import AgentClient, AgentError, start_budget_warnings
 from .db import latest_version, make_pool, schema_version
@@ -27,7 +29,7 @@ from .ownership import command_scope
 from .proxmox import PveClient
 from .slot_client import GatewayClient, SlotClient, SlotError
 from .storage import StorageError, student_key, authoring_key
-from .store import LIVE, Store, CaptureConflict, Fenced, WorkspacePurging
+from .store import LIVE, Store, ImageWithdrawn, CaptureConflict, Fenced, WorkspacePurging
 from .purge import Purges
 from .maintenance import Maintenance
 
@@ -42,6 +44,10 @@ class ApiError(Exception):
 class Strict(BaseModel):
     # Unknown fields are refused (CONTRACTS §1.2): the plugin learns it was not understood.
     model_config = ConfigDict(extra="forbid")
+
+
+class RevisionUsage(Strict):
+    uses: dict[str, Annotated[int, Field(ge=0, le=2147483647, strict=True)]]
 
 
 class SessionOptions(Strict):
@@ -218,7 +224,23 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             version = await schema_version(conn)
         if version != latest_version():
             raise RuntimeError(f"DB schema version {version}, expected {latest_version()}: run admin migrate")
+        if settings.images is not None:
+            configured = await revisions.verified_catalog(services)
+            async with services.pool.connection() as conn:
+                await revisions.register(conn, configured, settings.sites.values())
         await services.store.sync_slots(list(services.settings.slots.values()))
+
+        async def collect_images():
+            while True:
+                try:
+                    for report in await revisions.collect(services, apply=True):
+                        if "unavailable" in report:
+                            log.warning("Image collection deferred: %s", report)
+                except Exception:
+                    log.exception("Image inventory unavailable")
+                await asyncio.sleep(3600)
+
+        gc_task = asyncio.create_task(collect_images()) if run_orchestrator and settings.images is not None else None
         budget_task = None
         if run_orchestrator:
             budget_task = asyncio.create_task(warn_start_budget())
@@ -229,7 +251,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         try:
             yield
         finally:
-            for t in (task, budget_task):
+            for t in (task, budget_task, gc_task):
                 if t:
                     t.cancel()
                     await asyncio.gather(t, return_exceptions=True)
@@ -244,6 +266,10 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
     async def api_error(request, exc: ApiError):
         return JSONResponse(status_code=exc.status,
                             content={"error": exc.error, "message": exc.message, **exc.extra})
+
+    @app.exception_handler(ImageWithdrawn)
+    async def withdrawn_handler(request, exc):
+        return JSONResponse(status_code=409, content={"error": "lab_invalid", "message": str(exc)})
 
     @app.exception_handler(WorkspacePurging)
     async def workspace_purging(request, exc):
@@ -396,7 +422,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
     # ------------------------------------------------------------------ SPEC §3
     async def site_images(site):
         return {k: v for k, v in (await services.derived.catalog(site.slug)).items()
-                if site.limits.allows(v.derived["base"] if v.derived else k)}
+                if site.limits.allows(v.limit_id)}
 
     async def check_lab(lab, site):
         if settings.images is None:
@@ -452,7 +478,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             # setup-iol-console: their field `console` (lines typed into the console of an IOL node; slot `iol-console`)
             # setup-vars: `vars` of gns3lab.lab/2, values drawn for each project that the setup steps and the check
             # scripts take as {{var.<name>}} (CONTRACTS 2.6, 2.9); `vars` of the session object (2.3)
-            features += ["images", "lab_definitions", "lab_constructor", "lab-setup", "setup-iol-console", "setup-vars",
+            features += ["images", "image-revisions", "lab_definitions", "lab_constructor", "lab-setup", "setup-iol-console", "setup-vars",
                          "random_ifnames", "extra_disks", "extra_consoles"]
             body["lab_formats"] = list(labdef.FORMATS)
             body["limits"] = site.limits.public()
@@ -471,6 +497,21 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         if state["state"] != "off" and not (started_only and state["state"] == "announced"):
             raise ApiError(503, "maintenance", "Идёт техническое обслуживание: запуск лаб временно недоступен",
                            maintenance=state)
+
+    @app.get("/api/v1/image-revisions")
+    async def retired_ids(site=Depends(site_of)):
+        async with services.pool.connection() as conn:
+            return {"ids": [row["id"] for row in await revisions.retired(conn)]}
+
+    @app.post("/api/v1/image-revisions/usage")
+    async def revision_usage(body: RevisionUsage, site=Depends(site_of)):
+        async with services.pool.connection() as conn:
+            for identity, count in body.uses.items():
+                await conn.execute("INSERT INTO image_revision_reports(revision,site,uses) "
+                                   "SELECT id,%s,%s FROM image_revisions WHERE id=%s AND retired_at IS NOT NULL "
+                                   "ON CONFLICT (revision,site) DO UPDATE SET uses=excluded.uses, seen_at=now()",
+                                   (site.url, count, identity))
+        return {"ok": True}
 
     @app.get("/api/v1/images")
     async def images(site=Depends(site_of)):
