@@ -576,7 +576,8 @@ def test_capabilities_report_the_start_budget(env, monkeypatch):
     body = client.get("/capabilities").json()
     assert body == {"version": agent.app.version, "start_budget_seconds": 120 + 60 + 3 * 90,
                     "guest_action_timeout_seconds": 90, "images_capture": False,
-                    "capture_timeout_seconds": agent.CAPTURE_TIMEOUT, "projects_delete": True}
+                    "capture_timeout_seconds": agent.CAPTURE_TIMEOUT, "projects_delete": True,
+                    "image_revisions": agent.IMAGES_DIR is not None}
     assert calls == []
 
 
@@ -648,3 +649,38 @@ def test_guest_probe_is_fixed_and_not_fenced(env, monkeypatch, outcome, ready):
         agent.ACTIVE_SLOT.reset(token)
     assert seen == [([agent.PCT, "exec", "2201", "--", "/usr/bin/test", "-S", "/run/systemd/private"], 7)]
     assert agent.fence_state(2201) == before  # Neither inflight nor uncertain, even after a hung probe
+
+
+def test_retired_file_checks_backing_names_projects_hash_and_retry(env, monkeypatch):
+    import json
+    import struct
+
+    client, _, _, _, ceph = env
+    directory = ceph / "images/QEMU"
+    directory.mkdir(parents=True)
+    monkeypatch.setattr(agent, "IMAGES_DIR", Path("images"))
+    target = directory / "old.qcow2"
+    target.write_bytes(struct.pack(">4sIQI", b"QFI\xfb", 3, 0, 0) + bytes(84))
+    body = {"file": target.name, **client.post("/images/base-digest", json={"file": target.name}).json()}
+    sidecar = directory / "old.qcow2.md5sum"
+    sidecar.write_text("md5")
+    student = ceph / agent.STUDENTS_DIR / "student42"
+    disk = student / "hda_disk.qcow2"
+    backing = b"/opt/gns3/images/QEMU/old.qcow2"
+    disk.write_bytes(struct.pack(">4sIQI", b"QFI\xfb", 3, 104, len(backing)) + bytes(84) + backing)
+    assert client.post("/images/retired-file", json={**body, "remove": True}).json() == {"state": "referenced"}
+    disk.unlink()
+    project = student / "test.gns3"
+    project.write_text(json.dumps({"topology": {"nodes": [{"properties": {"hda_disk_image": target.name}}]}}))
+    assert client.post("/images/retired-file", json=body).json() == {"state": "referenced"}
+    project.unlink()
+    disk.write_bytes(b"unreadable")
+    assert client.post("/images/retired-file", json={**body, "remove": True}).status_code == 409
+    disk.unlink()
+    wrong_hash = dict(body, sha256="sha256:" + "0" * 64, remove=True)
+    assert client.post("/images/retired-file", json=wrong_hash).status_code == 409
+    assert client.post("/images/retired-file", json=body).json() == {"state": "unused"}
+    assert target.is_file() and sidecar.is_file()
+    for _ in range(2):
+        assert client.post("/images/retired-file", json={**body, "remove": True}).json() == {"state": "removed"}
+    assert not target.exists() and not sidecar.exists()

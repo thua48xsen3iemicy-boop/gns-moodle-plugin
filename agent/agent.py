@@ -205,7 +205,7 @@ def require_fence(vmid, request):
 
 app = FastAPI(
     title="Lab Node Agent",
-    version="1.4.1",
+    version="1.5.0",
     docs_url=None, redoc_url=None, openapi_url=None,
 )
 
@@ -448,6 +448,7 @@ def capabilities():
         "version": app.version,
         "start_budget_seconds": start_budget_seconds(),
         "guest_action_timeout_seconds": GUEST_ACTION_TIMEOUT,
+        "image_revisions": IMAGES_DIR is not None,
         "images_capture": IMAGES_DIR is not None and shutil.which("qemu-img") is not None,
         "capture_timeout_seconds": CAPTURE_TIMEOUT,
         "projects_delete": True,
@@ -812,6 +813,131 @@ def capture_project(student_key, project_id):
             os.close(fd)
     finally:
         os.close(root)
+
+
+class BaseFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    file: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.qcow2$")
+
+
+@app.post("/images/base-digest")
+def base_digest(spec: BaseFile):
+    if IMAGES_DIR is None:
+        raise api_error(409, "IMAGE_UNAVAILABLE", "No shared image directory")
+    validate_cephfs()
+    directory = CEPH_ROOT / IMAGES_DIR / "QEMU"
+    validate_no_symlinks(directory)
+    with capture_file(directory, [spec.file]) as fd:
+        before = os.fstat(fd)
+        checksum = capture_hash(fd, "sha256", time.monotonic() + CAPTURE_TIMEOUT)
+        after = os.stat(directory / spec.file, follow_symlinks=False)
+        if not os.path.samestat(before, after) or before.st_ctime_ns != after.st_ctime_ns:
+            raise api_error(409, "IMAGE_CHANGED", "File changed while hashing")
+        return {"sha256": "sha256:" + checksum}
+
+
+class RevisionFile(BaseFile):
+    sha256: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    remove: bool = False
+
+
+def project_names_file(value, filename):
+    if isinstance(value, dict):
+        return any(project_names_file(item, filename) for item in value.values())
+    if isinstance(value, list):
+        return any(project_names_file(item, filename) for item in value)
+    return isinstance(value, str) and value.rsplit("/", 1)[-1] == filename
+
+
+def storage_uses(root, filename, deadline):
+    """Read QCOW backing names from pinned descriptors. The paths inside a slot differ from the host."""
+    def fail(error):
+        raise error
+
+    validate_no_symlinks(root)
+    for _, dirs, files, parent in os.fwalk(root, onerror=fail):
+        for name in dirs:
+            if not stat.S_ISDIR(os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode):
+                raise ValueError("Linked storage directory")
+        for name in files:
+            capture_remaining(deadline)
+            if not stat.S_ISREG(os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode):
+                raise ValueError("Unexpected storage entry")
+            fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+            try:
+                size = os.fstat(fd)
+                if not stat.S_ISREG(size.st_mode):
+                    raise ValueError("Unexpected storage entry")
+                header = os.pread(fd, 24, 0)
+                if header[:4] == b"QFI\xfb":
+                    version = int.from_bytes(header[4:8], "big")
+                    minimum = 104 if version == 3 else 72
+                    if version not in (2, 3) or len(header) != 24 or size.st_size < minimum:
+                        raise ValueError("Unknown QCOW header")
+                    offset = int.from_bytes(header[8:16], "big")
+                    length = int.from_bytes(header[16:20], "big")
+                    if offset or length:
+                        if not (minimum <= offset <= size.st_size and 0 < length <= 1023 and offset + length <= size.st_size):
+                            raise ValueError("Invalid QCOW backing reference")
+                        backing = os.pread(fd, length, offset).decode()
+                        if ":" in backing or "\x00" in backing or len(backing.encode()) != length:
+                            raise ValueError("Unsupported QCOW backing reference")
+                        if backing.rsplit("/", 1)[-1] == filename:
+                            return True
+                elif name.endswith(".qcow2"):
+                    raise ValueError("Unreadable QCOW2 header")
+                elif name.endswith(".gns3"):
+                    if size.st_size > 8 * 1024**2:
+                        raise ValueError("Project definition too large")
+                    project = json.loads(os.pread(fd, size.st_size, 0))
+                    if not isinstance(project["topology"]["nodes"], list):
+                        raise ValueError("Invalid project definition")
+                    if project_names_file(project, filename):
+                        return True
+            finally:
+                os.close(fd)
+    return False
+
+
+@app.post("/images/retired-file")
+def retired_file(spec: RevisionFile):
+    try:
+        return inspect_retired_file(spec)
+    except (OSError, KeyError, ValueError, TypeError, RecursionError) as exc:
+        raise api_error(409, "INVENTORY_INCOMPLETE", "Cannot verify image storage and backing references") from exc
+
+
+def inspect_retired_file(spec):
+    if IMAGES_DIR is None or spec.file.startswith("d-"):
+        raise api_error(409, "IMAGE_UNAVAILABLE", "Expected a shared administrator base")
+    validate_cephfs()
+    directory = CEPH_ROOT / IMAGES_DIR / "QEMU"
+    students = CEPH_ROOT / STUDENTS_DIR
+    validate_no_symlinks(directory)
+    validate_no_symlinks(students)
+    deadline = time.monotonic() + CAPTURE_TIMEOUT
+    with student_lock("revision-" + spec.sha256[7:31]):
+        archives = [entry for entry in students.parent.iterdir() if entry.name.startswith(students.name + ".reset-")]
+        roots = [students, directory, *archives]
+        if any(storage_uses(root, spec.file, deadline) for root in roots):
+            return {"state": "referenced"}
+        target = directory / spec.file
+        try:
+            with capture_file(directory, [spec.file]) as fd:
+                before = os.fstat(fd)
+                if os.pread(fd, 4, 0) != b"QFI\xfb" or capture_hash(fd, "sha256", deadline) != spec.sha256[7:]:
+                    raise ValueError("Immutable base checksum or format changed")
+                if spec.remove:
+                    after = target.lstat()
+                    if not os.path.samestat(before, after) or before.st_ctime_ns != after.st_ctime_ns:
+                        raise ValueError("Image file changed during collection")
+                    target.unlink()
+        except FileNotFoundError:
+            if not spec.remove:
+                raise
+        if spec.remove:
+            target.with_name(spec.file + ".md5sum").unlink(missing_ok=True)
+        return {"state": "removed" if spec.remove else "unused"}
 
 
 @app.post("/images/capture")
