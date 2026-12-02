@@ -250,38 +250,6 @@ class lab_library {
 
     /** Writes a draft while the library lock is held. */
     private static function write_draft(int $labid, array $def): \stdClass {
-        $lock = self::image_inventory_lock();
-        try {
-            $withdrawn = self::withdrawn_images();
-            foreach ($def['nodes'] as $node) {
-                if (isset($withdrawn[$node['image']])) {
-                    throw new \moodle_exception('imagewithdrawn', 'gns3lab', '', $node['image']);
-                }
-            }
-            return self::store_draft($labid, $def);
-        } finally {
-            $lock->release();
-        }
-    }
-
-    /** Serialize draft writes and the inventory that authorizes image collection. */
-    public static function image_inventory_lock(): \core\lock\lock {
-        $lock = \core\lock\lock_config::get_lock_factory('mod_gns3lab_library')->get_lock('image-inventory', 30);
-        if (!$lock) {
-            throw new \moodle_exception('authoringdraftconflict', 'gns3lab');
-        }
-        return $lock;
-    }
-
-    /** Read past withdrawals under the inventory lock, bypassing request-local config caches. */
-    public static function withdrawn_images(): array {
-        global $DB;
-        $value = $DB->get_field('config_plugins', 'value', ['plugin' => 'gns3lab', 'name' => 'withdrawnimages']);
-        return json_decode($value ?: '{}', true, 512, JSON_THROW_ON_ERROR);
-    }
-
-    /** Store the definition under both the lab and image inventory locks. */
-    private static function store_draft(int $labid, array $def): \stdClass {
         global $DB, $USER;
 
         $now = time();
