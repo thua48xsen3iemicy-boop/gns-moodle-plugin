@@ -107,7 +107,7 @@ class get_checks extends external_api {
             'attempts' => ['max' => checks::max_attempts($instance), 'used' => $used, 'left' => $left],
             'runs' => $enabled ? array_map(
                 fn($row) => check_runs::export($row, $instance),
-                check_runs::rows((int) $instance->id, $userid)
+                check_runs::rows((int) $instance->id, $userid, (int) $instance->checksrevision)
             ) : [],
         ];
     }

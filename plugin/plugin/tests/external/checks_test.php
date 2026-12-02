@@ -257,6 +257,43 @@ final class checks_test extends \advanced_testcase {
         $this->assertEquals(6.0, (float) $grades->items[0]->grades[$this->student->id]->grade);
     }
 
+    public function test_rule_edit_clears_grade_and_attempts_even_if_an_old_run_finishes_late(): void {
+        global $CFG, $DB;
+        require_once($CFG->libdir . '/gradelib.php');
+        $this->setUser($this->student);
+        $this->start();
+        $this->finish(5);
+        $this->read_run();
+        $this->assertSame(1, $this->overview()['attempts']['used']);
+
+        $data = (object) ['instance' => $this->lab->id, 'name' => 'Renamed lab'];
+        gns3lab_update_instance($data);
+        $this->assertSame(1, $this->overview()['attempts']['used']);
+
+        $queued = fake_manager::check_run('queued');
+        $queued['run_id'] = 'c-0000000000000002';
+        $this->manager->on('POST', fake_manager::CHECKS, 202, $queued);
+        $this->start();
+        $old = $DB->get_record('gns3lab', ['id' => $this->lab->id]);
+        $data->checksprofile = 'lenient';
+        gns3lab_update_instance($data);
+
+        $done = fake_manager::check_run('done', 'graded', 5);
+        $done['run_id'] = $queued['run_id'];
+        $this->manager->on('GET', fake_manager::CHECKS . '/' . $queued['run_id'], 200, $done);
+        check_runs::sync($old, (int) $this->student->id, \core\di::get(\mod_gns3lab\local\manager_client::class));
+        $this->assertSame([], $this->overview()['runs']);
+        $this->assertSame(0, $this->overview()['attempts']['used']);
+        $grades = grade_get_grades($this->course->id, 'mod', 'gns3lab', $this->lab->id, $this->student->id);
+        $this->assertNull($grades->items[0]->grades[$this->student->id]->grade);
+
+        $done['run_id'] = 'c-0000000000000003';
+        $this->manager->on('POST', fake_manager::CHECKS, 202, $done);
+        $this->assertSame(1, $this->start()['attempts']['used']);
+        $grades = grade_get_grades($this->course->id, 'mod', 'gns3lab', $this->lab->id, $this->student->id);
+        $this->assertEquals(10.0, $grades->items[0]->grades[$this->student->id]->grade);
+    }
+
     public function test_counts_only_strips_the_findings_for_the_student_not_the_teacher(): void {
         global $DB;
         $DB->set_field('gns3lab', 'checksreport', checks::REPORT_COUNTS, ['id' => $this->lab->id]);

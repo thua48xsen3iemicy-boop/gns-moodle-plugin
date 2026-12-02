@@ -119,8 +119,9 @@ class course_results {
         [$insql, $params] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
         $rows = $DB->get_records_select(
             check_runs::TABLE,
-            "gns3labid = :labid AND userid {$insql}",
-            $params + ['labid' => $instanceid],
+            "gns3labid = :labid AND userid {$insql} AND trial = 0
+                 AND checksrevision = (SELECT checksrevision FROM {gns3lab} WHERE id = :activityid)",
+            $params + ['labid' => $instanceid, 'activityid' => $instanceid],
             'id ASC',
             'id, userid, status, outcome, mark, topmark, failmark, timecreated, timefinished, timemodified'
         );
