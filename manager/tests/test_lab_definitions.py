@@ -241,7 +241,7 @@ async def test_segments_validate_images_and_session(tmp_path, dsn):
         assert "nvram_config" not in nodes["PC1"] and "nvram_config" not in nodes["SW1"]  # SW1 is a Linux switch
 
 
-async def test_old_labs_and_derived_disks_keep_their_base_after_rotation(tmp_path, dsn):
+async def test_only_saved_projects_and_derived_disks_keep_their_base_after_rotation(tmp_path, dsn):
     from lab_manager import revisions
     from test_derived import catalog, lab
 
@@ -254,6 +254,17 @@ async def test_old_labs_and_derived_disks_keep_their_base_after_rotation(tmp_pat
                                "author_user_id,title,library_lab_id,node) VALUES "
                                "('d-ab','main','d-ab.qcow2','debian12','debian12.qcow2',%s,%s,123,1,'Prepared',1,'PC0')",
                                ("sha256:" + "a"*64, "sha256:" + "b"*64))
+        async def project(user, definition=None):
+            response = await start_def(env, definition or lab(), user_id=user)
+            assert response.status_code == 201, response.text
+            session = await env.services.store.session(response.json()["session_id"])
+            ws = await env.services.store.workspace(session["workspace_id"])
+            await env.run()
+            await env.client.post(f"/api/v1/sessions/{session['id']}/stop")
+            await env.run()
+            return ws
+
+        anna = await project(1)
         before = await env.client.post("/api/v1/labs/validate", json={"lab": lab()})
         configured["debian12"] = configured["debian12"].model_copy(update={"file": "debian-r2.qcow2",
                                                                            "sha256": "sha256:" + "c"*64})
@@ -262,22 +273,30 @@ async def test_old_labs_and_derived_disks_keep_their_base_after_rotation(tmp_pat
             await revisions.register(conn, configured)  # Restart with the same file.
         public = (await env.client.get("/api/v1/images")).json()["images"]
         current, = [i["id"] for i in public if not i.get("derived") and not i.get("retired")]
-        assert current != "debian12"
-        assert next(i for i in public if i["id"] == "debian12")["retired"]
+        assert current == "debian12"
         assert (await env.client.post("/api/v1/labs/validate", json={"lab": lab()})).json() == before.json()
         images = await env.services.derived.catalog("main")
         assert images["d-ab"].derived["base_sha256"] == images["debian12"].sha256
-        for n, (identity, filename) in enumerate([("debian12", "debian12.qcow2"), (current, "debian-r2.qcow2")]):
-            definition = lab()
-            definition["nodes"][0]["image"] = identity
-            response = await start_def(env, definition, user_id=n + 1)
-            assert response.status_code == 201, response.text
-            session = await env.services.store.session(response.json()["session_id"])
-            workspace = await env.services.store.workspace(session["workspace_id"])
-            assert workspace["ticket"]["nodes"][0]["image"] == filename
+        resumed = await project(1)
+        fresh = await project(2)
+        assert anna["project_id"] == resumed["project_id"] != fresh["project_id"]
+        assert anna["lab_key"] == resumed["lab_key"] == fresh["lab_key"]
+        assert resumed["ticket"] == anna["ticket"]
+        assert resumed["ticket"]["nodes"][0]["image"] == "debian12.qcow2"
+        assert fresh["ticket"]["nodes"][0]["image"] == "debian-r2.qcow2"
+        assert (await project(2))["project_id"] == fresh["project_id"]
         report, = await revisions.collect(env.services)
-        assert report["retained"]["catalog_labs"] == ["cisco-3x2"]
+        assert "catalog_labs" not in report["retained"]
         assert report["retained"]["derived_images"] == report["retained"]["workspaces"] == 1
+
+        response = await env.client.post("/api/v1/purges", json={"user_id": 1, "instance_id": 1})
+        assert response.json()["workspaces"] == 1
+        replacement = await project(1)
+        assert replacement["project_id"] != anna["project_id"]
+        assert replacement["ticket"]["nodes"][0]["image"] == "debian-r2.qcow2"
+        prepared = lab()
+        prepared["nodes"][0]["image"] = "d-ab"
+        assert (await project(3, prepared))["ticket"]["nodes"][0]["image"] == "d-ab.qcow2"
 
 
 async def test_collection_needs_every_inventory_and_retries_after_lost_reply(tmp_path, dsn, monkeypatch):
@@ -301,21 +320,12 @@ async def test_collection_needs_every_inventory_and_retries_after_lost_reply(tmp
             report, = await revisions.collect(env.services, apply=True)
             return report
 
-        assert "moodle" in (await sweep())["retained"]
-        for count in (1, 0):
-            r = await env.client.post("/api/v1/image-revisions/usage", json={"uses": {"debian12": count}})
-            assert r.status_code == 200
-            if count:
-                assert (await sweep())["retained"]["moodle"] == {"main": 1}
-        assert (await sweep())["retained"]["catalog_labs"] == ["cisco-3x2"]
-        # The operator has removed the last filesystem lab that names the old base.
-        (env.settings.labs_dir / "cisco-3x2").rename(tmp_path / "archived-test-lab")
         assert (await sweep())["storage"] == "referenced"
         assert (await sweep())["grace_days"] == 7
         async with env.services.pool.connection() as conn:
             await conn.execute("UPDATE image_revisions SET unused_since=now()-interval '8 days' WHERE id='debian12'")
         assert (await sweep())["unavailable"] == "lost response"
-        assert (await start_def(env, lab())).status_code == 422
+        assert (await start_def(env, lab())).status_code == 201
         assert (await sweep())["storage"] == "removed"
         assert await revisions.collect(env.services) == []
         with pytest.raises(ImageError, match="withdrawn"):
@@ -337,10 +347,70 @@ async def test_first_start_records_checksum_without_editing_catalog(tmp_path, ds
                             AsyncMock(side_effect=["sha256:" + "1" * 64, "sha256:" + "2" * 64]))
         verified = await revisions.verified_catalog(env.services)
         async with env.services.pool.connection() as conn:
-            await revisions.register(conn, verified, env.settings.sites.values())
+            await revisions.register(conn, verified)
         assert configured[base.id].sha256 is None
         assert (await env.services.derived.catalog("main"))[base.id].sha256 == "sha256:" + "1" * 64
         with pytest.raises(ImageError, match="immutable image"):
             changed = await revisions.verified_catalog(env.services)
             async with env.services.pool.connection() as conn:
                 await revisions.register(conn, changed)
+
+
+async def test_legacy_revision_in_published_lab_floats_but_existing_project_keeps_parameters(tmp_path, dsn):
+    from lab_manager import revisions
+    from test_derived import catalog, lab
+    from test_purge import stop
+
+    configured = catalog()
+    base = configured["debian12"]
+    async with make_env(tmp_path, dsn, images=configured) as env:
+        async def rotate(file, adapters):
+            configured[base.id] = base.model_copy(update={"file": file, "adapters": adapters})
+            async with env.services.pool.connection() as conn:
+                await revisions.register(conn, configured)
+
+        await rotate(base.file, base.adapters)
+        await rotate("second.qcow2", base.adapters)
+        revisions_by_id = await env.services.derived.catalog("main")
+        old = next(i.id for i in revisions_by_id.values() if i.file == "second.qcow2")
+        definition = lab()
+        definition["nodes"][0].update(image=old, adapters=2)
+        first = (await start_def(env, definition)).json()
+        await env.run()
+        await stop(env, first["session_id"])
+        await rotate("third.qcow2", base.adapters.model_copy(update={"default": 1, "max": 1}))
+        resumed = (await start_def(env, definition)).json()
+        assert first["lab_def"] == resumed["lab_def"]
+        rows = [await env.services.store.session(s["session_id"]) for s in [first, resumed]]
+        assert rows[0]["project_id"] == rows[1]["project_id"]
+        assert (await start_def(env, definition, user_id=2)).status_code == 422
+        definition["nodes"][0]["adapters"] = 1
+        fresh = (await start_def(env, definition, user_id=2)).json()
+        session = await env.services.store.session(fresh["session_id"])
+        ws = await env.services.store.workspace(session["workspace_id"])
+        assert ws["ticket"]["nodes"][0]["image"] == "third.qcow2"
+
+
+async def test_file_catalog_lab_chooses_new_base_only_for_new_project(tmp_path, dsn):
+    from lab_manager import revisions
+    from test_derived import catalog
+    from test_purge import start, stop
+
+    configured = catalog()
+    async with make_env(tmp_path, dsn, images=configured) as env:
+        async def disk(user):
+            response = await start(env, user=user)
+            session = await env.services.store.session(response["session_id"])
+            ws = await env.services.store.workspace(session["workspace_id"])
+            await env.run()
+            await stop(env, response["session_id"])
+            return next(n["image"] for n in ws["ticket"]["nodes"] if n["kind"] == "qemu")
+
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+        assert await disk(1) == "debian12.qcow2"
+        configured["debian12"] = configured["debian12"].model_copy(update={"file": "debian-r2.qcow2"})
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+        assert await disk(1) == "debian12.qcow2"
+        assert await disk(2) == "debian-r2.qcow2"

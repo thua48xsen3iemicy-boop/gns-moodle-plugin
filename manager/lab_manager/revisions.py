@@ -1,11 +1,13 @@
-"""Register the QEMU bases before serving the catalog. Lab documents store the revision ID."""
+"""Register the QEMU bases before serving the catalog. Only project documents store a concrete revision."""
 import asyncio
+from dataclasses import dataclass, replace
 import hashlib
 import logging
 import re
 
 from psycopg.types.json import Jsonb
 
+from . import labdef
 from .images import Image, ImageError
 from .labs import LAB_REF_RE
 from .proxmox import PveError
@@ -43,13 +45,10 @@ async def verified_catalog(services):
     return configured
 
 
-async def register(conn, configured, sites=()):
+async def register(conn, configured):
     if configured is None:
         return
     await conn.execute("SELECT pg_advisory_xact_lock(%s)", (REVISION_LOCK,))
-    for site in sites:
-        await conn.execute("INSERT INTO image_revision_sites(site,slug) VALUES (%s,%s) "
-                           "ON CONFLICT (site) DO UPDATE SET slug=excluded.slug", (site.url, site.slug))
     rows = await (await conn.execute("SELECT * FROM image_revisions")).fetchall()
     by_file = {(row["family"], row["file"]): row for row in rows}
     owners = {row["id"]: row["family"] for row in rows}
@@ -92,11 +91,21 @@ async def register(conn, configured, sites=()):
         owners[identity] = family
 
 
-async def catalog(conn, configured):
+@dataclass(frozen=True)
+class Binding:
+    family: str
+    current: str
+    original_uplink: int | None
+
+
+async def catalog(conn, configured, bindings=None):
     images = dict(configured or {})
     rows = await (await conn.execute("SELECT * FROM image_revisions ORDER BY family, id")).fetchall()
+    current = {row["family"]: row["id"] for row in rows if row["retired_at"] is None}
     for row in rows:
         if row["family"] in (configured or {}):
+            if bindings is not None:
+                bindings[row["id"]] = Binding(row["family"], current[row["family"]], row["description"].get("uplink_port"))
             if row["sealed"]:
                 images.pop(row["id"], None)
                 continue
@@ -104,6 +113,54 @@ async def catalog(conn, configured):
             image._family = row["family"]
             images[row["id"]] = image.model_copy(update={"id": row["id"], "retired": row["retired_at"] is not None})
     return images
+
+
+def check_project(lab, images, bindings, limits, overhead, workspace=None):
+    """Validate concrete devices, keeping the published hash in the namespace of the library document."""
+    if not isinstance(lab.get("nodes"), list) or not all(isinstance(n, dict) for n in lab["nodes"]):
+        return labdef.check(lab, images, limits, overhead_mb=overhead)
+    saved = {n["name"]: n["image"] for n in workspace["definition"]["nodes"]} if workspace else {}
+    nodes = []
+    for node in lab["nodes"]:
+        ref = node.get("image")
+        binding = bindings.get(ref) if isinstance(ref, str) else None
+        chosen = binding.current if binding else ref
+        if workspace and binding and isinstance(node.get("name"), str):
+            pinned = saved.get(node["name"])
+            if pinned in bindings and bindings[pinned].family == binding.family:
+                chosen = pinned
+        nodes.append(dict(node, image=chosen) if binding else node)
+    checked = labdef.check(dict(lab, nodes=nodes), images, limits, overhead_mb=overhead)
+    logical_nodes = []
+    for raw, pinned in zip(lab["nodes"], checked.definition["nodes"], strict=True):
+        logical = dict(pinned, image=raw["image"])
+        binding = bindings.get(raw["image"])
+        if binding and "uplink_port" not in raw:
+            # lab/2 includes an image's implicit uplink in the published hash.
+            logical.pop("uplink_port", None)
+            if binding.original_uplink is not None:
+                logical["uplink_port"] = binding.original_uplink
+        logical_nodes.append(logical)
+    key = labdef.lab_def_of(dict(checked.definition, nodes=logical_nodes))
+    return replace(checked, lab_def=key)
+
+
+async def successor_files(conn, filenames):
+    """Filesystem lab templates historically identify a base by filename. Shared aliases are ambiguous."""
+    rows = await (await conn.execute(
+        "SELECT old.file, min(active.file) AS successor FROM image_revisions old "
+        "JOIN image_revisions active ON active.family=old.family AND active.retired_at IS NULL "
+        "WHERE old.file=ANY(%s) GROUP BY old.file HAVING count(*)=1", (list(filenames),))).fetchall()
+    return {row["file"]: row["successor"] for row in rows}
+
+
+async def pin_file_ticket(conn, ticket):
+    nodes = [node for node in ticket["nodes"] if node.get("kind") == "qemu" and node.get("image")]
+    if nodes:
+        files = await successor_files(conn, {node["image"] for node in nodes})
+        for node in nodes:
+            node["image"] = files.get(node["image"], node["image"])
+    return ticket
 
 
 async def retired(conn):
@@ -117,18 +174,6 @@ async def blockers(services, conn, row):
     reasons = {}
     if not row["description"].get("sha256"):
         reasons["checksum_missing"] = True
-    reports = await (await conn.execute(
-        "SELECT site, uses FROM image_revision_reports WHERE revision = %s AND seen_at > now() - interval '2 hours'",
-        (identity,))).fetchall()
-    uses = {item["site"]: item["uses"] for item in reports}
-    known = await (await conn.execute("SELECT * FROM image_revision_sites")).fetchall()
-    sites = {row["site"]: row["slug"] for row in known}
-    sites.update({site.url: site.slug for site in services.settings.sites.values()})
-    if not sites:
-        reasons["moodle"] = "no registered sites"
-    for url, slug in sites.items():
-        if url not in services.settings.sites or uses.get(url) != 0:
-            reasons.setdefault("moodle", {})[slug] = uses.get(url) or "inventory unavailable"
     for name, query, params in (
         ("other_revisions", "SELECT count(*) AS n FROM image_revisions WHERE file=%s AND retired_at IS NULL",
          (filename,)),
@@ -141,9 +186,11 @@ async def blockers(services, conn, row):
         count = (await (await conn.execute(query, params)).fetchone())["n"]
         if count:
             reasons[name] = count
-    labs = await asyncio.to_thread(labs_using_file, services.catalog, filename)
-    if labs:
-        reasons["catalog_labs"] = labs
+    successors = await successor_files(conn, [filename])
+    if successors.get(filename, filename) == filename:
+        labs = await asyncio.to_thread(labs_using_file, services.catalog, filename)
+        if labs:
+            reasons["catalog_labs"] = labs
     return reasons
 
 
@@ -211,7 +258,7 @@ async def collect(services, apply=False):
                 current = [row for row in await retired(conn) if row["file"] == filename]
                 if {row["id"] for row in current} != set(ids):
                     continue
-                await conn.execute("LOCK TABLE image_revision_reports, derived_images, image_captures, workspaces IN SHARE MODE")
+                await conn.execute("LOCK TABLE derived_images, image_captures, workspaces IN SHARE MODE")
                 reasons = await group_blockers(services, conn, current)
                 if reasons:
                     report["retained"] = reasons

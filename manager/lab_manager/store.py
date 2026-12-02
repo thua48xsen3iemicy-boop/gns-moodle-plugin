@@ -16,7 +16,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from .facts import differs
-from .revisions import REVISION_LOCK
+from .labdef import ticket_busy_cpus
+from .revisions import REVISION_LOCK, pin_file_ticket
 
 LIVE = ("queued", "starting", "running", "stopping")
 TERMINAL = ("stopped", "failed")
@@ -27,6 +28,10 @@ SESSION_FIELDS = {
 
 
 class CaptureConflict(RuntimeError):
+    pass
+
+
+class RevisionChanged(RuntimeError):
     pass
 
 
@@ -145,7 +150,7 @@ class Store:
     # ------------------------------------------------------------------ sessions
     async def create_session(self, *, site, user_id, instance_id, course_id, lab_ref, max_duration,
                              student_key, resources, lab_def=None, definition=None, ticket_factory=None, mode=None, library_lab_id=None,
-                             busy_cpus=0, checks=None, checks_def=None, checks_error=None, vars_factory=None):
+                             busy_cpus=0, ticket_images=None, checks=None, checks_def=None, checks_error=None, vars_factory=None):
         """Returns (session, created). Idempotent: an existing live session is returned as is.
 
         busy_cpus: CPUs the lab's nodes keep busy all the time (images.busy_cpus), counted from the current image
@@ -199,6 +204,14 @@ class Store:
                         (site, user_id, instance_id, lab_key, library_lab_id),
                     )
                     ws = await cur.fetchone()
+                    if definition and row:
+                        revisions = [n["image"] for n in definition["nodes"]]
+                        stale = await conn.execute("SELECT id FROM image_revisions WHERE retired_at IS NOT NULL "
+                                                   "AND id=ANY(%s) LIMIT 1", (revisions,))
+                        if await stale.fetchone():
+                            raise RevisionChanged("The base changed during project creation")
+                    elif definition and ws["definition"]["nodes"] != definition["nodes"]:
+                        raise RevisionChanged("The saved project has a different image selection")
                     if ws["purge_requested_at"] is not None:
                         raise WorkspacePurging("The student's work in this lab is being deleted; start again shortly")
                     if not ws["deployed"]:
@@ -213,6 +226,8 @@ class Store:
                                                (Jsonb(values), ws["id"]))
                     if ticket is None and ticket_factory is not None:
                         ticket = ticket_factory(str(ws["project_id"]), ws["project_name"], values)
+                        if lab_ref and not ws["deployed"]:
+                            await pin_file_ticket(conn, ticket)
                     ids = [node["image"] for node in (definition or {}).get("nodes", [])]
                     files = [node.get("image") for node in (ticket or {}).get("nodes", [])]
                     blocked = await conn.execute("SELECT id FROM image_revisions WHERE sealed AND "
@@ -225,6 +240,8 @@ class Store:
                     sid = new_session_id()
                     project_id, name = ws["project_id"], ws["project_name"]
                     session_resources = dict(snapshot) if snapshot else None
+                    if ticket_images is not None and ticket is not None:
+                        busy_cpus = ticket_busy_cpus(ticket["nodes"], ticket_images)
                     if busy_cpus and session_resources:
                         session_resources["busy_cpus"] = min(busy_cpus, int(session_resources.get("cores") or 0))
                     await conn.execute(
@@ -336,6 +353,14 @@ class Store:
             else:
                 cur = await conn.execute("SELECT * FROM sessions WHERE id = %s AND site = %s", (sid, site))
             return await cur.fetchone()
+
+    async def definition_workspaces(self, site, user_id, instance_id, library_lab_id):
+        async with self.pool.connection() as conn:
+            rows = await conn.execute(
+                "SELECT definition, lab_def FROM workspaces WHERE site=%s AND user_id=%s "
+                "AND instance_id IS NOT DISTINCT FROM %s AND library_lab_id IS NOT DISTINCT FROM %s "
+                "AND definition IS NOT NULL ORDER BY id DESC", (site, user_id, instance_id, library_lab_id))
+            return await rows.fetchall()
 
     async def workspace_vars(self, wid):
         """The values of the workspace's project (`vars` of its lab, labvars.py), None when it has none."""

@@ -59,6 +59,7 @@ from .facts import build_state, parse_slot_facts
 from .labs import LabError, deploy_ticket
 from .proxmox import PveApiError, PveError
 from .slot_client import SlotError, SlotOwnerLost, SlotUnavailable
+from .revisions import pin_file_ticket
 from .store import Fenced
 from . import maintenance as maint
 from .ownership import command_scope, current
@@ -1036,7 +1037,11 @@ class Orchestrator:
             except KeyError as exc:
                 raise LabError(f"Образ {exc} убран из каталога образов") from exc
         lab = self.catalog.get(s["lab_ref"])
-        return deploy_ticket(lab, project_id=str(s["project_id"]), project_name=s["project_name"]), ws
+        ticket = deploy_ticket(lab, project_id=str(s["project_id"]), project_name=s["project_name"])
+        if not ws["deployed"]:
+            async with self.store.pool.connection() as conn:
+                await pin_file_ticket(conn, ticket)
+        return ticket, ws
 
     async def _stage_lab_submit(self, s):
         call = await self.store.current_call(s, ("deploy",))

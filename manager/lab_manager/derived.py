@@ -64,9 +64,9 @@ class DerivedImages:
         except Exception:  # Capability discovery cannot disable the existing API.
             return False
 
-    async def catalog(self, site):
+    async def catalog(self, site, bindings=None):
         async with self.store.pool.connection() as conn:
-            images = await revisions.catalog(conn, self.settings.images)
+            images = await revisions.catalog(conn, self.settings.images, bindings)
             cur = await conn.execute('SELECT * FROM derived_images WHERE site = %s', (site,))
             rows = await cur.fetchall()
         for row in rows:

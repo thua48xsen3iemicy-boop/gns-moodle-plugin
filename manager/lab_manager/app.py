@@ -7,7 +7,6 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import timezone
-from typing import Annotated
 
 import psycopg
 from fastapi import Depends, FastAPI, Query, Request
@@ -29,7 +28,7 @@ from .ownership import command_scope
 from .proxmox import PveClient
 from .slot_client import GatewayClient, SlotClient, SlotError
 from .storage import StorageError, student_key, authoring_key
-from .store import LIVE, Store, ImageWithdrawn, CaptureConflict, Fenced, WorkspacePurging
+from .store import LIVE, Store, RevisionChanged, ImageWithdrawn, CaptureConflict, Fenced, WorkspacePurging
 from .purge import Purges
 from .maintenance import Maintenance
 
@@ -44,10 +43,6 @@ class ApiError(Exception):
 class Strict(BaseModel):
     # Unknown fields are refused (CONTRACTS §1.2): the plugin learns it was not understood.
     model_config = ConfigDict(extra="forbid")
-
-
-class RevisionUsage(Strict):
-    uses: dict[str, Annotated[int, Field(ge=0, le=2147483647, strict=True)]]
 
 
 class SessionOptions(Strict):
@@ -227,7 +222,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         if settings.images is not None:
             configured = await revisions.verified_catalog(services)
             async with services.pool.connection() as conn:
-                await revisions.register(conn, configured, settings.sites.values())
+                await revisions.register(conn, configured)
         await services.store.sync_slots(list(services.settings.slots.values()))
 
         async def collect_images():
@@ -420,15 +415,24 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
                                      "checks": checks})
 
     # ------------------------------------------------------------------ SPEC §3
-    async def site_images(site):
-        return {k: v for k, v in (await services.derived.catalog(site.slug)).items()
-                if site.limits.allows(v.limit_id)}
-
-    async def check_lab(lab, site):
+    async def check_lab(lab, site, *, session=None):
         if settings.images is None:
             raise ApiError(400, "unsupported_field", "Lab definitions are not enabled (no image catalog)")
+        bindings = {}
+        images = await services.derived.catalog(site.slug, bindings)
+        args = (lab, images, bindings, site.limits, settings.lab_memory_overhead_mb)
+        if session and any(ref != binding.current for ref, binding in bindings.items()):
+            workspaces = await store.definition_workspaces(site.slug, session.user_id, session.instance_id,
+                                                          session.library_lab_id)
+            for ws in workspaces:
+                try:
+                    saved = revisions.check_project(*args, workspace=ws)
+                except labdef.LabInvalid:
+                    continue
+                if saved.lab_def == ws["lab_def"] and saved.definition["nodes"] == ws["definition"]["nodes"]:
+                    return saved, images
         try:
-            return labdef.check(lab, await services.derived.catalog(site.slug), site.limits, overhead_mb=settings.lab_memory_overhead_mb)
+            return revisions.check_project(*args), images
         except labdef.LabInvalid as exc:
             raise ApiError(422, "lab_invalid", "The lab definition is invalid", problems=exc.problems) from exc
 
@@ -478,7 +482,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             # setup-iol-console: their field `console` (lines typed into the console of an IOL node; slot `iol-console`)
             # setup-vars: `vars` of gns3lab.lab/2, values drawn for each project that the setup steps and the check
             # scripts take as {{var.<name>}} (CONTRACTS 2.6, 2.9); `vars` of the session object (2.3)
-            features += ["images", "image-revisions", "lab_definitions", "lab_constructor", "lab-setup", "setup-iol-console", "setup-vars",
+            features += ["images", "project-image-revisions", "lab_definitions", "lab_constructor", "lab-setup", "setup-iol-console", "setup-vars",
                          "random_ifnames", "extra_disks", "extra_consoles"]
             body["lab_formats"] = list(labdef.FORMATS)
             body["limits"] = site.limits.public()
@@ -498,30 +502,22 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             raise ApiError(503, "maintenance", "Идёт техническое обслуживание: запуск лаб временно недоступен",
                            maintenance=state)
 
-    @app.get("/api/v1/image-revisions")
-    async def retired_ids(site=Depends(site_of)):
-        async with services.pool.connection() as conn:
-            return {"ids": [row["id"] for row in await revisions.retired(conn)]}
-
-    @app.post("/api/v1/image-revisions/usage")
-    async def revision_usage(body: RevisionUsage, site=Depends(site_of)):
-        async with services.pool.connection() as conn:
-            for identity, count in body.uses.items():
-                await conn.execute("INSERT INTO image_revision_reports(revision,site,uses) "
-                                   "SELECT id,%s,%s FROM image_revisions WHERE id=%s AND retired_at IS NOT NULL "
-                                   "ON CONFLICT (revision,site) DO UPDATE SET uses=excluded.uses, seen_at=now()",
-                                   (site.url, count, identity))
-        return {"ok": True}
-
     @app.get("/api/v1/images")
     async def images(site=Depends(site_of)):
         if settings.images is None:
             raise ApiError(404, "not_found", "No image catalog")
-        return {"images": [image.public() for image in (await site_images(site)).values()]}
+        bindings = {}
+        images = await services.derived.catalog(site.slug, bindings)
+        # Legacy rev-* references remain readable when an old draft is opened.
+        physical = images.copy()
+        for ref, binding in bindings.items():
+            image = physical[binding.current]
+            images[ref] = image.model_copy(update={"id": ref, "retired": ref != binding.family})
+        return {"images": [image.public() for image in images.values() if site.limits.allows(image.limit_id)]}
 
     @app.post("/api/v1/labs/validate")
     async def validate_lab(body: LabValidate, site=Depends(site_of)):
-        checked = await check_lab(body.lab, site)
+        checked, _ = await check_lab(body.lab, site)
         return {"lab_def": checked.lab_def, "resources": checked.resources, "warnings": list(checked.warnings)}
 
     @app.post("/api/v1/checks/validate")
@@ -531,7 +527,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             raise ApiError(400, "invalid_request", "Exactly one of lab_ref and lab is required")
         checked, lab = None, None
         if body.lab is not None:
-            checked = await check_lab(body.lab, site)
+            checked, _ = await check_lab(body.lab, site)
         else:
             try:
                 lab = await asyncio.to_thread(services.catalog.get, body.lab_ref)
@@ -603,6 +599,14 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
 
     @app.post("/api/v1/sessions")
     async def create_session(body: SessionCreate, site=Depends(site_of)):
+        for _ in range(2):
+            try:
+                return await start_session(body, site)
+            except RevisionChanged:
+                continue
+        raise ApiError(409, "lab_invalid", "The saved project or image catalog changed during validation")
+
+    async def start_session(body, site):
         mode = body.options.mode if body.options else None
         authoring = mode == "authoring"
         if (mode not in (None, "authoring") or
@@ -616,7 +620,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         if authoring and body.checks is not None:
             raise ApiError(400, "invalid_request", "An authoring session has no activity and no checks of one")
         # A definition is checked (and hashed) even for a repeated POST: lab_def identifies the lab.
-        checked = await check_lab(body.lab, site) if body.lab is not None else None
+        checked, image_map = await check_lab(body.lab, site, session=body) if body.lab is not None else (None, {})
         lab_def = checked.lab_def if checked else None
 
         def same(s):
@@ -666,13 +670,8 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         max_duration = min(requested, settings.max_duration_limit) if requested else settings.default_max_duration
         if authoring:
             max_duration = min(requested or settings.authoring_max_duration, settings.authoring_max_duration)
-        image_map = await site_images(site) if checked else {}
-        if checked:
-            busy = labdef.busy_cpus(checked.definition["nodes"], image_map)
-        elif settings.images is not None:  # A catalog lab: its images are found by file name
-            busy = labdef.ticket_busy_cpus(lab.ticket["nodes"], await services.derived.catalog(site.slug))
-        else:
-            busy = 0
+        busy = labdef.busy_cpus(checked.definition["nodes"], image_map) if checked else 0
+        ticket_images = await services.derived.catalog(site.slug) if not checked and settings.images is not None else None
         # Which description the session is checked by (CONTRACTS 2.9): the activity's, else the lab's own. A document
         # of the activity that does not fit the lab does not stop the lab: the session has no checks then.
         checks, checks_error = None, None
@@ -687,7 +686,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             site=site.slug, user_id=body.user_id, instance_id=body.instance_id,
             course_id=body.course_id, lab_ref=body.lab_ref, max_duration=max_duration,
             student_key=key, resources=resources, mode=mode, library_lab_id=body.library_lab_id,
-            lab_def=lab_def, definition=checked.definition if checked else None, busy_cpus=busy,
+            lab_def=lab_def, definition=checked.definition if checked else None, busy_cpus=busy, ticket_images=ticket_images,
             checks=checks, checks_def=checks_def, checks_error=checks_error,
             # The values of a new project are drawn before its ticket is built (labvars.py): the steps take them
             vars_factory=(lambda: labvars.generate(checked.definition)) if checked else None,
