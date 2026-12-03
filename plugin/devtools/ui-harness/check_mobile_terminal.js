@@ -89,25 +89,33 @@ async function main() {
 
         const ctrl = strip.getByRole('button', {name: /^Ctrl \(/});
         const alt = strip.getByRole('button', {name: /^Alt \(/});
+        const background = button => button.evaluate(element => getComputedStyle(element).backgroundColor);
+        const idleCtrl = await background(ctrl);
+        const idleAlt = await background(alt);
         await exactly(['\x18', '\x17', '\t', '\x1b[A', '\x01'], async() => {
             await ctrl.tap();
             assert.equal(await ctrl.getAttribute('aria-pressed'), 'true');
+            assert.notEqual(await background(ctrl), idleCtrl);
             await cdp.send('Input.insertText', {text: 'x'});
             await cdp.send('Input.insertText', {text: 'w'});
             await strip.getByRole('button', {name: 'Tab', exact: true}).tap();
             await arrow('↑').tap();
+            assert.notEqual(await background(ctrl), idleCtrl);
             await cdp.send('Input.insertText', {text: 'a'});
         });
         await exactly(['\x1b\x18', '\x1bf', '\x1bb', 'x'], async() => {
             await alt.tap();
             assert.equal(await alt.getAttribute('aria-pressed'), 'true');
+            assert.notEqual(await background(alt), idleAlt);
             await cdp.send('Input.insertText', {text: 'x'});
             await ctrl.tap();
             assert.equal(await ctrl.getAttribute('aria-pressed'), 'false');
+            assert.equal(await background(ctrl), idleCtrl);
             await cdp.send('Input.insertText', {text: 'f'});
             await cdp.send('Input.insertText', {text: 'b'});
             await alt.tap();
             assert.equal(await alt.getAttribute('aria-pressed'), 'false');
+            assert.equal(await background(alt), idleAlt);
             await cdp.send('Input.insertText', {text: 'x'});
         });
 
@@ -148,6 +156,57 @@ async function main() {
         socket.send(Buffer.from('\x1b[?1l\x1b[?1049l\r\nBack in shell'));
         await output.filter({hasText: 'Back in shell'}).waitFor();
         await exactly(['\x1b[D'], () => arrow('←').tap());
+
+        const compose = text => cdp.send('Input.imeSetComposition', {
+            text, selectionStart: text.length, selectionEnd: text.length,
+        });
+        await exactly(['draft', '\x1b[A', 'z', '\x1b[B', 'n'], async() => {
+            await compose('draft');
+            await arrow('↑').tap();
+            await cdp.send('Input.insertText', {text: 'z'});
+            await arrow('↓').tap();
+            await cdp.send('Input.insertText', {text: 'n'});
+        });
+        await exactly(['\x18', '\x1bf'], async() => {
+            await input.blur();
+            await ctrl.tap();
+            assert.ok(await input.evaluate(field => document.activeElement === field));
+            await compose('x');
+            await cdp.send('Input.insertText', {text: 'x'});
+            await ctrl.tap();
+            await alt.tap();
+            await compose('f');
+            await cdp.send('Input.insertText', {text: 'f'});
+            await alt.tap();
+        });
+        await exactly(['\x1b[B', 'z'], async() => {
+            await input.blur();
+            await arrow('↓').tap();
+            assert.ok(await input.evaluate(field => document.activeElement === field));
+            await cdp.send('Input.insertText', {text: 'z'});
+        });
+        for (const [modifier, text, sequence] of [[ctrl, 'x', '\x18'], [alt, 'f', '\x1bf']]) {
+            await exactly([sequence, 'z'], async() => {
+                const box = await modifier.boundingBox();
+                await cdp.send('Input.dispatchTouchEvent', {
+                    type: 'touchStart', touchPoints: [{x: box.x + box.width / 2, y: box.y + box.height / 2}],
+                });
+                assert.equal(await modifier.getAttribute('aria-pressed'), 'true');
+                await compose(text);
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                assert.equal(await modifier.getAttribute('aria-pressed'), 'false');
+                await cdp.send('Input.insertText', {text: 'z'});
+            });
+        }
+        await exactly(['sample-secret', '\r'], async() => {
+            socket.send(Buffer.from('\r\nPassword: '));
+            await output.filter({hasText: 'Password:'}).waitFor();
+            await compose('sample-secret');
+            assert.ok(await page.locator('.dive .composition-view').isHidden());
+            await cdp.send('Input.insertText', {text: 'sample-secret'});
+            await page.keyboard.press('Enter');
+            assert.ok(!(await output.innerText()).includes('sample-secret'));
+        });
     } finally {
         await browser?.close();
         server.kill();

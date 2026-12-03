@@ -287,7 +287,8 @@ button{font-family:inherit}
 .keys{display:flex;gap:6px;overflow-x:auto;padding-block:7px;padding-left:max(10px,env(safe-area-inset-left,0px));padding-right:max(10px,env(safe-area-inset-right,0px));
   background:var(--panel);border-top:1px solid var(--line);flex:none;scrollbar-width:none;padding-bottom:calc(7px + env(safe-area-inset-bottom,0px))}
 .key{flex:none;min-width:44px;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--canvas);color:var(--fg);font:600 13px var(--mono);cursor:pointer;touch-action:manipulation}
-.key:active,.key[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.key{-webkit-touch-callout:none;user-select:none}
+.key:active:not([aria-pressed]),.key[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
 
 /* gesture sheet */
 .help{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:color-mix(in srgb,#000 45%,transparent);padding:16px}
@@ -1679,22 +1680,40 @@ const modifiers = new Map();
 let diveConsole = null;
 function applyModifiers(data){
   if ([...data].length !== 1) return data;
-  if (modifiers.get("Ctrl").getAttribute("aria-pressed") === "true" && /^[a-z@[\\\]^_ ]$/i.test(data)) {
+  const ctrl = modifiers.get("Ctrl"), alt = modifiers.get("Alt");
+  for (const key of modifiers.values()) if (key.pointer !== null) key.used = true;
+  if ((ctrl.latched || ctrl.pointer !== null) && /^[a-z@[\\\]^_ ]$/i.test(data)) {
     data = String.fromCharCode(data.toUpperCase().charCodeAt(0) % 32);
   }
-  return modifiers.get("Alt").getAttribute("aria-pressed") === "true" ? "\x1b" + data : data;
+  return alt.latched || alt.pointer !== null ? "\x1b" + data : data;
 }
 function resetModifiers(){
-  modifiers.forEach(b => b.setAttribute("aria-pressed", "false"));
+  modifiers.forEach(key => { key.latched = false; key.pointer = null; key.paint(); });
 }
 KEYS.forEach(([label, seq]) => {
   const b = hel("button", "key", $("keys")); b.type = "button"; b.textContent = label;
   b.addEventListener("pointerdown", e => e.preventDefault());
   if (seq === undefined) {
-    modifiers.set(label, b); b.setAttribute("aria-pressed", "false");
-    b.addEventListener("click", () => b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true")));
+    const key = {latched: false, pointer: null, used: false};
+    key.paint = () => b.setAttribute("aria-pressed", String(key.latched || key.pointer !== null));
+    modifiers.set(label, key); key.paint();
+    b.addEventListener("pointerdown", e => {
+      key.used = false; key.pointer = e.pointerId; key.paint(); b.setPointerCapture(e.pointerId);
+    });
+    const release = e => { if (e.pointerId === key.pointer) { key.pointer = null; key.paint(); } };
+    b.addEventListener("pointerup", release);
+    b.addEventListener("lostpointercapture", release);
+    b.addEventListener("click", e => {
+      if (!e.detail || !key.used) key.latched = !key.latched;
+      key.used = false; key.paint();
+      if (e.detail) diveConsole?.term?.textarea?.focus({preventScroll: true});
+    });
   } else {
-    b.addEventListener("click", () => { const c = cons.get(active); if (c) c.send(seq); });
+    b.addEventListener("click", e => {
+      const c = cons.get(active); if (!c) return;
+      if (e.detail) c.term?.textarea?.focus({preventScroll: true});
+      c.send(seq);
+    });
   }
 });
 function enterDive(c){

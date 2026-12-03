@@ -109,6 +109,7 @@ const STATE_DOT = {open: 'open', connecting: 'wait', waiting: 'wait', stopped: '
 const lineKey = (nodeId, line) => (line > 0 ? `${nodeId}#${line}` : nodeId);
 
 const cycleKey = e => e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight');
+const modifierPressed = ({latched, pointer}) => latched || pointer !== null;
 
 class Con {
     /**
@@ -636,7 +637,7 @@ class Con {
         this.term.loadAddon(this.fit);
         this.term.open(this.viewport);
         this.addKeyHandler();
-        if (!o.readonly && matchMedia('(pointer: coarse)').matches) this.bindMobileInput();
+        if (!o.readonly) this.bindMobileInput();
         this.blockPaste();
         this.addPortLinks();
         this.term.onWriteParsed(() => this.output());
@@ -665,71 +666,108 @@ class Con {
         this.conn.connect();
     }
 
-    /** Keep edits from a software keyboard on the same input path as physical keys. */
+    /** Send mobile edits to xterm's input without displaying the keyboard's uncommitted text over the guest output. */
     bindMobileInput() {
-        const {term, viewport} = this, field = term.textarea;
-        let composing = false, compositionEnd, nativeEdit = false;
-        // An empty textarea has nothing for some keyboards to delete, even when there is text on the guest's line.
-        const keepEditable = () => {
-            if (!composing && !field.value) {
-                field.value = '\u200b';
-                field.setSelectionRange(1, 1);
+        const {term, viewport, owner} = this, field = term.textarea;
+        const mobile = matchMedia('(any-pointer: coarse)');
+        const active = () => mobile.matches && owner.diveKey === this.key;
+        const edits = new Map([
+            ['deleteContentBackward', '\x7f'], ['deleteContentForward', '\x1b[3~'],
+            ['insertLineBreak', '\r'], ['insertParagraph', '\r'],
+        ]);
+        let composition = null, commitTimer, keypressSent = false;
+        const reset = () => {
+            // A mobile keyboard needs editable content in order to generate a Backspace.
+            field.value = '\u200b';
+            field.setSelectionRange(1, 1);
+        };
+        const send = text => {
+            if (text) term.input(text, true);
+        };
+        const commit = () => {
+            if (!composition) return;
+            const {text} = composition;
+            composition = null;
+            clearTimeout(commitTimer);
+            reset();
+            send(text);
+        };
+        this.prepareMobileKey = focus => {
+            const focused = document.activeElement === field;
+            if (focused && composition && !composition.ended) {
+                // End the OS composition before moving the guest cursor or changing the modifier state.
+                const draft = composition.text;
+                field.blur();
+                if (composition && !composition.text) composition.text = draft;
             }
+            commit();
+            if ((focus || focused) && document.activeElement !== field) field.focus({preventScroll: true});
         };
-        this.resetMobileInput = () => {
-            if (composing) return;
-            nativeEdit = false;
-            field.value = '';
-            keepEditable();
-        };
-        field.addEventListener('focus', keepEditable);
-        field.addEventListener('blur', () => { nativeEdit = false; });
-        term.onKey(keepEditable); // xterm clears its textarea on Enter and Ctrl+C.
-        field.addEventListener('compositionstart', () => {
-            clearTimeout(compositionEnd);
-            composing = true;
-            nativeEdit = false;
+
+        field.addEventListener('focus', () => {
+            if (active() && !composition) reset();
         });
-        field.addEventListener('compositionend', () => {
-            // xterm commits the composing text in a timer. Leave the textarea intact until that commit runs.
-            compositionEnd = setTimeout(() => { composing = false; });
+        term.onKey(({domEvent}) => {
+            if (!active()) return;
+            keypressSent = domEvent.type === 'keypress';
+            if (!field.value) reset(); // xterm clears its textarea on Enter and Ctrl+C.
         });
-        viewport.addEventListener('keydown', event => {
-            if (event.target !== field) return;
-            nativeEdit = !composing && !event.isComposing && event.keyCode === 229;
-            // A 229 keydown can be followed by plain insertText, with no composition or keypress. Seeing both causes
-            // xterm 5.5 to ignore the input event and guess the inserted text from the textarea instead.
-            if (nativeEdit) event.stopPropagation();
+        const listen = (type, handler) => viewport.addEventListener(type, event => {
+            if (event.target === field && active()) handler(event);
         }, true);
-        const specialEdit = event => {
-            if (event.target !== field || composing || event.isComposing) return;
-            if (event.type === 'beforeinput' && !event.cancelable) return; // Handle it on input if it cannot be canceled.
-            let key;
-            if (event.inputType === 'deleteContentBackward') {
-                key = '\x7f';
-            } else if (nativeEdit && (event.inputType === 'insertLineBreak' || event.inputType === 'insertParagraph')) {
-                key = '\r';
-            } else {
+        listen('keydown', event => {
+            keypressSent = false;
+            if (event.keyCode === 229 || event.isComposing) event.stopPropagation();
+            else commit();
+        });
+        listen('keypress', event => {
+            if (event.isComposing || composition) event.stopPropagation();
+        });
+        listen('keyup', () => { keypressSent = false; });
+        listen('compositionstart', event => {
+            event.stopPropagation();
+            commit();
+            composition = {text: '', ended: false};
+        });
+        listen('compositionupdate', event => {
+            event.stopPropagation();
+            if (composition) composition.text = event.data;
+        });
+        listen('compositionend', event => {
+            event.stopPropagation();
+            if (!composition) return;
+            composition.text = event.data;
+            composition.ended = true;
+            // Some browsers apply the final edit after compositionend.
+            commitTimer = setTimeout(commit);
+        });
+        listen('beforeinput', event => {
+            const edit = edits.get(event.inputType);
+            if (!edit || !event.cancelable || event.isComposing || (composition && !composition.ended)) return;
+            event.preventDefault();
+            commit();
+            send(edit);
+            reset();
+        });
+        listen('input', event => {
+            event.stopPropagation();
+            const text = event.data ?? field.value.replace(/^\u200b/, '');
+            if (composition && !composition.ended) {
+                if (event.isComposing || event.inputType === 'insertCompositionText') composition.text = text;
                 return;
             }
-            event.preventDefault();
-            event.stopPropagation();
-            nativeEdit = false;
-            term.input(key, true);
-            keepEditable();
-        };
-        viewport.addEventListener('beforeinput', specialEdit, true);
-        viewport.addEventListener('input', event => {
-            if (event.target !== field || composing || event.isComposing) return;
-            if (nativeEdit && event.inputType === 'insertText' && event.data) {
-                event.stopPropagation();
-                term.input(event.data, true);
-                this.resetMobileInput();
+            if (composition && (event.inputType === 'insertFromComposition' || event.inputType === 'insertCompositionText' ||
+                    (event.inputType === 'insertText' && text === composition.text))) {
+                composition.text = text;
+                commit();
+                return;
             }
-            specialEdit(event);
-            nativeEdit = false;
-            keepEditable();
-        }, true);
+            commit();
+            const edit = edits.get(event.inputType);
+            if (edit) send(edit);
+            else if (!keypressSent && (event.inputType === 'insertText' || event.inputType === 'insertReplacementText')) send(text);
+            reset();
+        });
     }
 
     /**
@@ -1932,30 +1970,43 @@ export class Consoles {
                 b.title = label;
                 b.setAttribute('aria-label', label);
             }
-            if (key.modifier) {
-                b.setAttribute('aria-pressed', 'false');
-                this.modifiers.set(key.label, b);
+            const modifier = key.modifier ? {button: b, latched: false, pointer: null, used: false} : null;
+            if (modifier) {
+                this.modifiers.set(key.label, modifier);
+                this.paintModifier(modifier);
             }
-            let focusedInput;
             b.addEventListener('pointerdown', e => {
-                const field = this.cons.get(this.active)?.term?.textarea;
-                focusedInput = field === document.activeElement ? field : null;
+                if (e.button !== 0) return;
                 e.preventDefault();
+                if (!modifier || modifier.pointer !== null) return;
+                this.cons.get(this.active)?.prepareMobileKey?.(false);
+                modifier.used = false;
+                modifier.pointer = e.pointerId;
+                this.paintModifier(modifier);
+                b.setPointerCapture(e.pointerId);
             });
+            if (modifier) {
+                const release = e => {
+                    if (modifier.pointer !== e.pointerId) return;
+                    if (e.type === 'pointerup') this.cons.get(this.active)?.prepareMobileKey?.(false);
+                    modifier.pointer = null;
+                    this.paintModifier(modifier);
+                };
+                b.addEventListener('pointerup', release);
+                b.addEventListener('pointercancel', release);
+                b.addEventListener('lostpointercapture', release);
+            }
             b.addEventListener('click', e => {
                 const c = this.cons.get(this.active);
-                const field = c?.term?.textarea;
-                if (e.detail && field && field === focusedInput && document.activeElement !== field) {
-                    field.focus({preventScroll: true});
-                }
-                focusedInput = null;
-                if (key.modifier) {
-                    b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+                if (!c) return;
+                c.prepareMobileKey?.(e.detail > 0);
+                if (modifier) {
+                    if (!e.detail || !modifier.used) modifier.latched = !modifier.latched;
+                    modifier.used = false;
+                    this.paintModifier(modifier);
                     return;
                 }
-                if (!c) return;
                 if (key.cursor) {
-                    c.resetMobileInput?.();
                     const prefix = c.term?.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[';
                     c.send(prefix + key.cursor);
                 } else {
@@ -1965,8 +2016,17 @@ export class Consoles {
         });
     }
 
+    paintModifier(modifier) {
+        modifier.button.setAttribute('aria-pressed', String(modifierPressed(modifier)));
+    }
+
     resetModifiers() {
-        this.modifiers.forEach(b => b.setAttribute('aria-pressed', 'false'));
+        this.modifiers.forEach(modifier => {
+            modifier.latched = false;
+            modifier.pointer = null;
+            modifier.used = false;
+            this.paintModifier(modifier);
+        });
     }
 
     /**
@@ -1978,10 +2038,14 @@ export class Consoles {
      */
     applyModifiers(data, key) {
         if (this.diveKey !== key || [...data].length !== 1) return data;
-        if (this.modifiers.get('Ctrl').getAttribute('aria-pressed') === 'true' && /^[a-z@[\\\]^_ ]$/i.test(data)) {
+        const ctrl = this.modifiers.get('Ctrl'), alt = this.modifiers.get('Alt');
+        this.modifiers.forEach(modifier => {
+            if (modifier.pointer !== null) modifier.used = true;
+        });
+        if (modifierPressed(ctrl) && /^[a-z@[\\\]^_ ]$/i.test(data)) {
             data = String.fromCharCode(data.toUpperCase().charCodeAt(0) % 32);
         }
-        return this.modifiers.get('Alt').getAttribute('aria-pressed') === 'true' ? '\x1b' + data : data;
+        return modifierPressed(alt) ? '\x1b' + data : data;
     }
 
     /* ---------------- controls ---------------- */

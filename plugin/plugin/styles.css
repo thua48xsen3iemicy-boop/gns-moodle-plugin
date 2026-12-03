@@ -3385,8 +3385,10 @@ body.gns3lab-fullscreen {
     font: 600 13px var(--mono);
     cursor: pointer;
     touch-action: manipulation;
+    -webkit-touch-callout: none;
+    user-select: none;
 }
-.gns3lab-student .key:active,
+.gns3lab-student .key:active:not([aria-pressed]),
 .gns3lab-student .key[aria-pressed="true"] {
     background: var(--accent);
     color: var(--accent-ink);
@@ -5346,7 +5348,7 @@ from{transform:translateY(40%);opacity:.3}
 .gns3lab-student.canvas-ui .keys{display:flex;gap:6px;overflow-x:auto;padding-block:7px;padding-left:max(10px,env(safe-area-inset-left,0px));padding-right:max(10px,env(safe-area-inset-right,0px));
   background:var(--panel);border-top:1px solid var(--line);flex:none;scrollbar-width:none;padding-bottom:calc(7px + env(safe-area-inset-bottom,0px))}
 .gns3lab-student.canvas-ui .key{flex:none;min-width:44px;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--canvas);color:var(--fg);font:600 13px var(--mono);cursor:pointer;touch-action:manipulation}
-.gns3lab-student.canvas-ui .key:active{background:var(--accent);color:var(--accent-ink)}
+.gns3lab-student.canvas-ui .key:active:not([aria-pressed]),.gns3lab-student.canvas-ui .key[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
 .gns3lab-student.canvas-ui .bar{background:var(--k-bar-bg);border-bottom-color:var(--k-bar-line);padding-block:13px}
 .gns3lab-student.canvas-ui .ttl h1{font-size:21px;letter-spacing:.015em}
 .gns3lab-student.canvas-ui .bar .btn,
