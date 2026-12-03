@@ -85,12 +85,29 @@ await check(false, async(ws, term, settled) => {
     assert.deepEqual(ws.sent.slice(4), ['\x1b[1;2R', 'abc']);
 });
 
-await check(false, async(ws, term, settled) => {
-    ws.output('\x1b[6n'); // An older gateway never announces terminal-2.
-    await settled();
-    assert.equal(typeof ws.sent[0], 'string');
-    assert.match(ws.sent[0], /^\x1b\[\d+;\d+R$/);
-});
+for (const negotiated of [true, false]) {
+    await check(false, async(ws, term, settled) => {
+        if (negotiated) ws.marker('terminal-2');
+        // systemd 257 writes two cursor queries to measure the serial viewport. The transport may
+        // deliver them together with a login prompt the first time the console is opened.
+        ws.output('boot\r\n\x1b[6n\x1b[327');
+        ws.output('66;32766H\x1b[6');
+        ws.output('nDebian login: ');
+        await settled();
+        term.input('\r', true);
+        assert.deepEqual(ws.sent, ['\r']);
+        const buffer = term.buffer.active;
+        const lines = Array.from({length: buffer.length}, (_, row) => buffer.getLine(row).translateToString(true));
+        assert.ok(lines.some(line => line.trimEnd() === 'Debian login:'), JSON.stringify(lines));
+        ws.sent.length = 0;
+        // A lone cursor query is not the probe, even if there is no next frame.
+        ws.output('\x1b[6n');
+        await new Promise(resolve => setTimeout(resolve, 60));
+        await settled();
+        assert.equal(ws.sent.length, 1);
+        assert.match(negotiated ? ws.sent[0].reply : ws.sent[0], /^\x1b\[\d+;\d+R$/);
+    });
+}
 
 await check(true, async(ws, term, settled) => {
     ws.marker('terminal-2');
