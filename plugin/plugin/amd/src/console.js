@@ -71,7 +71,8 @@ export const BACKOFF = [1, 2, 4, 8, 16, 30];
 export const KEYS = [
     {label: 'Tab', seq: '\t'},
     {label: '?', seq: '?'},
-    {label: 'Ctrl', ctrl: true},
+    {label: 'Ctrl', modifier: true, key: 'keyctrl'},
+    {label: 'Alt', modifier: true, key: 'keyalt'},
     {label: 'Esc', seq: '\x1b'},
     {label: '↑', cursor: 'A'},
     {label: '↓', cursor: 'B'},
@@ -101,7 +102,7 @@ export const STRING_KEYS = [
     'consoleconnecting', 'consoleconnected', 'consolereconnected', 'consolereconnecting', 'consolenodestopped',
     'consoleerror', 'consolecopied', 'consolecopyfailed', 'consolekeys', 'consolenopaste', 'ui_newterm', 'ui_newterm_full',
     'ui_newterm_all',
-    'keyctrl', 'keybreak', 'keyspace', 'consolereconnect', 'consolenodesunknown', 'consoleunavailable',
+    'keyctrl', 'keyalt', 'keybreak', 'keyspace', 'consolereconnect', 'consolenodesunknown', 'consoleunavailable',
 ];
 
 /**

@@ -87,6 +87,30 @@ async function main() {
         }));
         assert.ok(await input.evaluate(field => document.activeElement === field));
 
+        const ctrl = strip.getByRole('button', {name: /^Ctrl \(/});
+        const alt = strip.getByRole('button', {name: /^Alt \(/});
+        await exactly(['\x18', '\x17', '\t', '\x1b[A', '\x01'], async() => {
+            await ctrl.tap();
+            assert.equal(await ctrl.getAttribute('aria-pressed'), 'true');
+            await cdp.send('Input.insertText', {text: 'x'});
+            await cdp.send('Input.insertText', {text: 'w'});
+            await strip.getByRole('button', {name: 'Tab', exact: true}).tap();
+            await arrow('↑').tap();
+            await cdp.send('Input.insertText', {text: 'a'});
+        });
+        await exactly(['\x1b\x18', '\x1bf', '\x1bb', 'x'], async() => {
+            await alt.tap();
+            assert.equal(await alt.getAttribute('aria-pressed'), 'true');
+            await cdp.send('Input.insertText', {text: 'x'});
+            await ctrl.tap();
+            assert.equal(await ctrl.getAttribute('aria-pressed'), 'false');
+            await cdp.send('Input.insertText', {text: 'f'});
+            await cdp.send('Input.insertText', {text: 'b'});
+            await alt.tap();
+            assert.equal(await alt.getAttribute('aria-pressed'), 'false');
+            await cdp.send('Input.insertText', {text: 'x'});
+        });
+
         await exactly(['x', '\x7f', '\x7f', '\r'], () => input.evaluate(field => {
             // A soft keyboard can send a 229 keydown followed by a native edit, without a useful keypress.
             const imeKey = type => new KeyboardEvent(type, {key: 'Unidentified', keyCode: 229, bubbles: true});
@@ -128,7 +152,7 @@ async function main() {
         await browser?.close();
         server.kill();
     }
-    console.log('Mobile terminal touch arrows, software keyboard edits and hardware keys OK');
+    console.log('Mobile terminal sticky modifiers, touch arrows, software keyboard edits and hardware keys OK');
 }
 
 main().catch(error => {

@@ -287,7 +287,7 @@ button{font-family:inherit}
 .keys{display:flex;gap:6px;overflow-x:auto;padding-block:7px;padding-left:max(10px,env(safe-area-inset-left,0px));padding-right:max(10px,env(safe-area-inset-right,0px));
   background:var(--panel);border-top:1px solid var(--line);flex:none;scrollbar-width:none;padding-bottom:calc(7px + env(safe-area-inset-bottom,0px))}
 .key{flex:none;min-width:44px;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--canvas);color:var(--fg);font:600 13px var(--mono);cursor:pointer;touch-action:manipulation}
-.key:active{background:var(--accent);color:var(--accent-ink)}
+.key:active,.key[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
 
 /* gesture sheet */
 .help{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:color-mix(in srgb,#000 45%,transparent);padding:16px}
@@ -1434,7 +1434,7 @@ class Con {
     this.fit = new FitAddon.FitAddon(); this.term.loadAddon(this.fit);
     this.term.open(this.viewport);
     this.term.write(this.raw);
-    this.term.onData(d => this.send(d));
+    this.term.onData(d => this.send(diving && active === this.n.id ? applyModifiers(d) : d));
     this.term.textarea && this.term.textarea.addEventListener("focus", () => { if (active !== this.n.id) { active = this.n.id; markFocus(); } });
   }
   attach(container){ if (this.host.parentNode !== container) container.appendChild(this.host); this.ensureTerm(); this.refit(); }
@@ -1674,13 +1674,32 @@ document.querySelectorAll("#modes button").forEach(b => b.onclick = () => {
 })();
 
 /* ---------------- phone: diving into a console ---------------- */
-const KEYS = [["Tab", "\t"], ["?", "?"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["Ctrl+C", "\x03"], ["Ctrl+Z", "\x1a"], ["Ctrl+Shift+6", "\x1e"], ["Space", " "]];
+const KEYS = [["Tab", "\t"], ["?", "?"], ["Ctrl"], ["Alt"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["Ctrl+C", "\x03"], ["Ctrl+Z", "\x1a"], ["Ctrl+Shift+6", "\x1e"], ["Space", " "]];
+const modifiers = new Map();
+let diveConsole = null;
+function applyModifiers(data){
+  if ([...data].length !== 1) return data;
+  if (modifiers.get("Ctrl").getAttribute("aria-pressed") === "true" && /^[a-z@[\\\]^_ ]$/i.test(data)) {
+    data = String.fromCharCode(data.toUpperCase().charCodeAt(0) % 32);
+  }
+  return modifiers.get("Alt").getAttribute("aria-pressed") === "true" ? "\x1b" + data : data;
+}
+function resetModifiers(){
+  modifiers.forEach(b => b.setAttribute("aria-pressed", "false"));
+}
 KEYS.forEach(([label, seq]) => {
   const b = hel("button", "key", $("keys")); b.type = "button"; b.textContent = label;
   b.addEventListener("pointerdown", e => e.preventDefault());
-  b.addEventListener("click", () => { const c = cons.get(active); if (c) c.send(seq); });
+  if (seq === undefined) {
+    modifiers.set(label, b); b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true")));
+  } else {
+    b.addEventListener("click", () => { const c = cons.get(active); if (c) c.send(seq); });
+  }
 });
 function enterDive(c){
+  if (diveConsole !== c) resetModifiers();
+  diveConsole = c;
   if (!diving) preDive = { ...view };
   diving = true; active = c.n.id; c.unread = false; updateBadge(c.n);
   $("hint").hidden = true; $("chip").hidden = true; store.set("hinted", true);
@@ -1697,6 +1716,8 @@ function enterDive(c){
 }
 function switchDive(c){ if (c) enterDive(c); }
 function exitDive(restore){
+  diveConsole = null;
+  resetModifiers();
   diving = false; $("dive").hidden = true; $("dhint").hidden = true;
   if (restore && preDive) animateTo(preDive, 320);
   preDive = null;

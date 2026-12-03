@@ -37,6 +37,7 @@
 import Ajax from 'core/ajax';
 import {reportRefusal, tabId} from 'mod_gns3lab/seat';
 import {BACKOFF, CLOSE_UNAVAILABLE, CLOSE_UPSTREAM, STABLE_AFTER, consoleUrl} from 'mod_gns3lab/console';
+import {clamp} from 'mod_gns3lab/model';
 
 /**
  * Strings of the graphical console: the messages over the screen reuse those of the text console
@@ -45,7 +46,7 @@ import {BACKOFF, CLOSE_UNAVAILABLE, CLOSE_UPSTREAM, STABLE_AFTER, consoleUrl} fr
 export const STRING_KEYS = [
     'consolevnccreds', 'consolevnclabel', 'consolevncctrlaltdel', 'consolevnctools',
     'consolevncfullscreen', 'consolevncfullscreenexit', 'consolevncfullscreenhint', 'consolevncfullscreenfailed',
-    'ui_screen_fail',
+    'consolevnckeyboard', 'consolevnckeyboardinput', 'ui_screen_fail',
 ];
 
 /** The largest screen a node is asked for in full screen (2K): a bigger monitor gets it scaled up. */
@@ -53,6 +54,86 @@ export const MAX_SCREEN = {w: 2560, h: 1440};
 
 /** How long after connecting the page waits for the server to say whether it can change the screen size. */
 const RESIZE_WAIT = 5000;
+
+/** X11 keysyms for keys that edit or navigate without inserting text. */
+const EDIT_KEYS = new Map([
+    ['Backspace', 0xff08], ['Tab', 0xff09], ['Enter', 0xff0d], ['Escape', 0xff1b],
+    ['ArrowLeft', 0xff51], ['ArrowUp', 0xff52], ['ArrowRight', 0xff53], ['ArrowDown', 0xff54], ['Delete', 0xffff],
+]);
+
+/** Mobile keyboards can request these edits without a usable keydown. */
+const INPUT_KEYS = new Map([
+    ['deleteContentBackward', 'Backspace'], ['deleteContentForward', 'Delete'],
+    ['insertLineBreak', 'Enter'], ['insertParagraph', 'Enter'],
+]);
+
+/** Maximum local zoom relative to the fitted screen. */
+const MAX_ZOOM = 4;
+
+/**
+ * Resizes and moves the noVNC container around the midpoint of a two-finger gesture. Using the container's actual
+ * dimensions lets noVNC scale its canvas and convert pointer positions with the same scale.
+ *
+ * @param {HTMLElement} viewport The clipped area in which the screen is shown.
+ * @param {HTMLElement} screen The element used as the noVNC target.
+ */
+export const bindScreenZoom = (viewport, screen) => {
+    let start = null;
+    let scale = 1, left = 0, top = 0;
+    const measure = ([a, b]) => {
+        const box = viewport.getBoundingClientRect();
+        return {
+            span: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+            x: ((a.clientX + b.clientX) / 2 - box.left) / box.width,
+            y: ((a.clientY + b.clientY) / 2 - box.top) / box.height,
+        };
+    };
+    const options = {capture: true, passive: true};
+    viewport.addEventListener('touchstart', event => {
+        start = null;
+        if (!viewport.closest('.dive') || event.touches.length !== 2 ||
+                !Array.from(event.touches).every(touch => viewport.contains(touch.target))) {
+            return;
+        }
+        const center = measure(event.touches);
+        if (center.span > 0) {
+            start = {span: center.span, scale, x: (center.x - left) / scale, y: (center.y - top) / scale};
+        }
+    }, options);
+    viewport.addEventListener('touchmove', event => {
+        if (!start || event.touches.length !== 2) {
+            return;
+        }
+        const center = measure(event.touches);
+        scale = clamp(start.scale * center.span / start.span, 1, MAX_ZOOM);
+        left = clamp(center.x - start.x * scale, 1 - scale, 0);
+        top = clamp(center.y - start.y * scale, 1 - scale, 0);
+        screen.style.setProperty('--vnc-extent', scale * 100 + '%');
+        screen.style.setProperty('--vnc-left', left * 100 + '%');
+        screen.style.setProperty('--vnc-top', top * 100 + '%');
+    }, options);
+    const end = () => {
+        start = null;
+    };
+    viewport.addEventListener('touchend', end, options);
+    viewport.addEventListener('touchcancel', end, options);
+    // noVNC derives its own gesture events from touch. Keep its taps and one-finger drags, but consume pinch and
+    // two-finger movement used for local zoom/pan before noVNC can turn them into guest wheel events.
+    let localDrag = false;
+    for (const type of ['gesturestart', 'gesturemove', 'gestureend']) {
+        screen.addEventListener(type, event => {
+            if (!viewport.closest('.dive')) {
+                return;
+            }
+            if (event.detail.type === 'twodrag' && type === 'gesturestart') {
+                localDrag = start && (start.scale > 1 || scale > 1);
+            }
+            if (event.detail.type === 'pinch' || (event.detail.type === 'twodrag' && localDrag)) {
+                event.stopPropagation();
+            }
+        }, true);
+    }
+};
 
 /**
  * The size of the screen to ask a node for in full screen: the monitor in device pixels (so that a picture of that
@@ -481,6 +562,101 @@ export class VncConnection {
         }
         this.link.rfb.sendCtrlAltDel();
         return true;
+    }
+
+    /**
+     * Receives text from the phone's keyboard. The canvas stays available for guest clicks while the field has focus.
+     *
+     * @param {HTMLTextAreaElement} field The editable field focused by the keyboard button.
+     */
+    bindKeyboard(field) {
+        let composing = false;
+        let compositionTimer;
+        const placeholder = '\u200b';
+        const reset = () => {
+            field.value = placeholder;
+            field.setSelectionRange(1, 1);
+        };
+        const focusOnClick = enabled => {
+            if (this.link) {
+                this.link.rfb.focusOnClick = enabled;
+            }
+        };
+        field.addEventListener('focus', () => {
+            reset();
+            focusOnClick(false);
+        });
+        field.addEventListener('blur', () => focusOnClick(true));
+        field.addEventListener('compositionstart', () => {
+            clearTimeout(compositionTimer);
+            composing = true;
+        });
+        field.addEventListener('compositionend', event => {
+            this.sendText(event.data);
+            // Some keyboards follow compositionend with one final input event carrying the same text.
+            compositionTimer = setTimeout(() => {
+                composing = false;
+                reset();
+            }, 0);
+        });
+        field.addEventListener('keydown', event => {
+            event.stopPropagation();
+            const keysym = EDIT_KEYS.get(event.key);
+            if (keysym && !composing && !event.isComposing && event.keyCode !== 229) {
+                event.preventDefault();
+                this.sendKey(keysym, event.code);
+                reset();
+            }
+        });
+        const isPaste = event => event.inputType.startsWith('insertFromPaste') || event.inputType === 'insertFromDrop';
+        field.addEventListener('paste', event => event.preventDefault());
+        field.addEventListener('drop', event => event.preventDefault());
+        field.addEventListener('beforeinput', event => {
+            if (isPaste(event)) {
+                event.preventDefault();
+            } else if (event.cancelable && !composing && !event.isComposing && INPUT_KEYS.has(event.inputType)) {
+                event.preventDefault();
+                this.sendKey(EDIT_KEYS.get(INPUT_KEYS.get(event.inputType)));
+                reset();
+            }
+        });
+        field.addEventListener('input', event => {
+            if (composing || event.isComposing) {
+                return;
+            }
+            const key = INPUT_KEYS.get(event.inputType);
+            if (key) {
+                this.sendKey(EDIT_KEYS.get(key));
+            } else if (!isPaste(event) && event.inputType.startsWith('insert')) {
+                const text = event.data ?? field.value.replace(/^\u200b/, '');
+                this.sendText(text);
+            }
+            reset();
+        });
+    }
+
+    /**
+     * Sends committed text as RFB key events, including Unicode characters outside Latin-1.
+     *
+     * @param {string} text The committed text.
+     */
+    sendText(text) {
+        for (const char of text) {
+            const codepoint = char.codePointAt(0);
+            this.sendKey(codepoint <= 0xff ? codepoint : 0x01000000 + codepoint);
+        }
+    }
+
+    /**
+     * Sends one complete key press on the current connection.
+     *
+     * @param {number} keysym X11 keysym.
+     * @param {string} [code] Physical key code, when the input event has one.
+     */
+    sendKey(keysym, code) {
+        if (this.state === 'open' && !this.readonly) {
+            this.link?.rfb.sendKey(keysym, code);
+        }
     }
 
     /**
