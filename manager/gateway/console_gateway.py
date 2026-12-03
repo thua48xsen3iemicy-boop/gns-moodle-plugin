@@ -105,6 +105,8 @@ MAX_TICKETS_PER_PROJECT = int(os.environ.get("GW_MAX_TICKETS_PER_PROJECT", "40")
 HANDSHAKE_TIMEOUT = float(os.environ.get("GW_HANDSHAKE_TIMEOUT", "15"))  # TCP, TLS and the WebSocket upgrade
 # Console subprotocols (CONTRACTS.md §6.1): with "lab-slot.2" input goes as binary frames and text frames carry control JSON.
 SLOT_PROTOCOL, SLOT_PROTOCOL_2 = "lab-slot", "lab-slot.2"
+TERMINAL_MARKERS = {"terminal-2", "history"}
+MAX_TERMINAL_REPLY = 256
 MAX_WINSIZE = 1000       # cols and rows of a window size frame: 1..MAX_WINSIZE
 # Activity of the owner's consoles for observers (CONTRACTS.md §6.3).
 ACTIVITY_INPUT_EVERY = 0.5   # seconds: at most one "input" frame per node in this time
@@ -269,18 +271,21 @@ def human_input(data: bytes) -> bool:
     return len(data) >= 2 and (data[0] == RFB_KEY or (data[0] == RFB_POINTER and data[1] != 0))
 
 
-def window_size(data: bytes) -> dict | None:
-    """{"cols", "rows"} of a browser window size frame, or None for anything else (CONTRACTS.md §6.1)."""
+def terminal_control(data: bytes, tagged_replies: bool) -> dict | None:
+    """Translate a browser control frame into the slot's JSON (CONTRACTS.md §6.1–6.2)."""
     try:
         frame = json.loads(data)
     except (ValueError, UnicodeDecodeError):
         return None
     if not isinstance(frame, dict):
         return None
+    reply = frame.get("reply")
+    if tagged_replies and isinstance(reply, str) and 0 < len(reply) <= MAX_TERMINAL_REPLY and reply.isascii():
+        return {"reply": reply}
     size = {key: frame.get(key) for key in ("cols", "rows")}
     if not all(type(v) is int and 1 <= v <= MAX_WINSIZE for v in size.values()):  # bool is not a size
         return None
-    return size
+    return {"resize": size}
 
 
 def canonical_uuid(value):
@@ -368,6 +373,9 @@ async def relay(request: web.Request, browser: web.WebSocketResponse, g: dict, n
         query.append(f"line={line}")  # an additional console line of the node (CONTRACTS.md §6.4)
     if not vnc and request.query.get("history") == "1":
         query.append("history=1")  # a new terminal asks for the tail of the output (CONTRACTS.md §6.2)
+    tagged_replies = not vnc and request.query.get("terminal") == "2"
+    if tagged_replies:
+        query.append("terminal=2")
     if query:
         url += "?" + "&".join(query)
     up = None
@@ -423,16 +431,19 @@ async def relay(request: web.Request, browser: web.WebSocketResponse, g: dict, n
                     else:
                         await up.send_str(m.data)
                 elif m.type == WSMsgType.BINARY and control:
-                    size = window_size(m.data)
-                    if size:
-                        await up.send_str(json.dumps({"resize": size}))
+                    frame = terminal_control(m.data, tagged_replies)
+                    if frame:
+                        await up.send_str(json.dumps(frame))
 
         async def to_browser():
             async for m in up:
                 if m.type == WSMsgType.BINARY:
                     await browser.send_bytes(m.data)
                 elif m.type == WSMsgType.TEXT and not vnc:  # RFB двоичный: текстового кадра от слота в нём не бывает
-                    await browser.send_bytes(m.data.encode())
+                    if tagged_replies and control and m.data in TERMINAL_MARKERS:
+                        await browser.send_str(m.data)
+                    else:
+                        await browser.send_bytes(m.data.encode())
 
         tasks = [asyncio.create_task(from_browser()), asyncio.create_task(to_browser())]
         try:

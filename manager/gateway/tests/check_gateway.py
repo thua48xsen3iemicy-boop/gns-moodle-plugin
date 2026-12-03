@@ -37,6 +37,11 @@ async def cons(r):
         return web.Response(status=403)                  # как Starlette: close() до accept()
     if r.match_info["n"] == V2 and "lab-slot.2" in protocols:
         ws = web.WebSocketResponse(protocols=("lab-slot.2",)); await ws.prepare(r)
+        if r.query.get("terminal") == "2":
+            await ws.send_str("terminal-2")
+            if r.query.get("history") == "1":
+                await ws.send_str("history")
+                await ws.send_bytes(b"old\x1b[6n")
         await ws.send_bytes(b"\r\nR1> ")
         async for m in ws:                                # ввод — двоичные кадры, текстовые — управление
             seen2.append((m.type, m.data))
@@ -197,6 +202,23 @@ async def main():
             await prompt(ws); await ws.close()
             assert queries[-1] == want, (ro, q, queries[-1])
         print("history flag passed to the slot OK")
+        reply = {"reply": "\x1b[2;3R"}
+        for ro in (False, True):
+            seen2.clear(); _, t = await ticket(ro, nodes=(V2,))
+            ws = await s.ws_connect(f"http://127.0.0.1:38081/console/{V2}?ticket={t}&history=1&terminal=2", headers=moodle)
+            assert (await ws.receive_str()) == "terminal-2"
+            assert (await ws.receive_str()) == "history"
+            assert (await ws.receive_bytes()) == b"old\x1b[6n"
+            assert (await ws.receive_bytes()) == b"\r\nR1> "
+            assert queries[-1] == "history=1&terminal=2"
+            await ws.send_bytes(json.dumps(reply).encode())
+            if not ro:
+                await ws.send_str(reply["reply"])
+                assert (await ws.receive_bytes()) == reply["reply"].encode()
+            else:
+                await asyncio.sleep(0.1)
+            await ws.close()
+            assert seen2 == ([] if ro else [(WSMsgType.TEXT, json.dumps(reply)), (WSMsgType.BINARY, reply["reply"].encode())])
         # линии консоли (§6.4): ?line=1…3 уходит слоту в адресе, line=0 — основная консоль, иное — 400 до траты билета
         for q, want in (("&line=2", "line=2"), ("&line=3&history=1", "line=3&history=1"), ("&line=0", ""),
                         ("&history=1&line=1", "line=1&history=1")):
@@ -226,7 +248,7 @@ async def main():
         print("console lines: passed to the slot, bad value 400 before the ticket, none for vnc OK")
         # vnc: двоичные кадры в обе стороны без изменений
         seen_vnc.clear(); _, t = await ticket(False, console="vnc")
-        ws = await s.ws_connect(f"http://127.0.0.1:38081/console/{VNC}?ticket={t}&history=1", headers=moodle)
+        ws = await s.ws_connect(f"http://127.0.0.1:38081/console/{VNC}?ticket={t}&history=1&terminal=2", headers=moodle)
         m = await ws.receive(); assert m.type == WSMsgType.BINARY and m.data == BANNER, m
         assert paths[-1] == f"/v1/console/{P}/{VNC}" and queries[-1] == "", (paths, queries)
         rfb = bytes([0, 0, 0, 0xFF, 4, 0, 0, 0]) + bytes(range(256))   # SetEncodings-подобный кадр с 0x00 и 0xFF
