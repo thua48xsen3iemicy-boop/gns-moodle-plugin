@@ -56,7 +56,7 @@ if (!manager_client::is_configured()) {
 } else {
     $client = \core\di::get(manager_client::class);
     try {
-        $images = $client->get_images();
+        $images = $client->get_images(true);
         $limits = $client->get_info()->limits;
         $canpublish = $client->supports_lab_definitions();
         $constructor = $client->supports_lab_constructor();

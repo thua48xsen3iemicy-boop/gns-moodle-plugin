@@ -239,3 +239,196 @@ async def test_segments_validate_images_and_session(tmp_path, dsn):
         assert "interface Ethernet0/0\n no shutdown\n ip address 192.168.10.254 255.255.255.0\n" in \
             nodes["R1"]["nvram_config"]
         assert "nvram_config" not in nodes["PC1"] and "nvram_config" not in nodes["SW1"]  # SW1 is a Linux switch
+
+
+async def test_only_saved_projects_and_derived_disks_keep_their_base_after_rotation(tmp_path, dsn):
+    from lab_manager import revisions
+    from test_derived import catalog, lab
+
+    configured = catalog()
+    sites = limited_sites(images=["debian12"])
+    async with make_env(tmp_path, dsn, images=configured, sites=sites) as env:
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+            await conn.execute("INSERT INTO derived_images(id,site,file,base,base_file,base_sha256,sha256,size,"
+                               "author_user_id,title,library_lab_id,node) VALUES "
+                               "('d-ab','main','d-ab.qcow2','debian12','debian12.qcow2',%s,%s,123,1,'Prepared',1,'PC0')",
+                               ("sha256:" + "a"*64, "sha256:" + "b"*64))
+        async def project(user, definition=None):
+            response = await start_def(env, definition or lab(), user_id=user)
+            assert response.status_code == 201, response.text
+            session = await env.services.store.session(response.json()["session_id"])
+            ws = await env.services.store.workspace(session["workspace_id"])
+            await env.run()
+            await env.client.post(f"/api/v1/sessions/{session['id']}/stop")
+            await env.run()
+            return ws
+
+        anna = await project(1)
+        before = await env.client.post("/api/v1/labs/validate", json={"lab": lab()})
+        configured["debian12"] = configured["debian12"].model_copy(update={"file": "debian-r2.qcow2",
+                                                                           "sha256": "sha256:" + "c"*64})
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+            await revisions.register(conn, configured)  # Restart with the same file.
+        public = (await env.client.get("/api/v1/images")).json()["images"]
+        current, = [i["id"] for i in public if not i.get("derived") and not i.get("retired")]
+        assert current == "debian12"
+        assert (await env.client.post("/api/v1/labs/validate", json={"lab": lab()})).json() == before.json()
+        images = await env.services.derived.catalog("main")
+        assert images["d-ab"].derived["base_sha256"] == images["debian12"].sha256
+        resumed = await project(1)
+        fresh = await project(2)
+        assert anna["project_id"] == resumed["project_id"] != fresh["project_id"]
+        assert anna["lab_key"] == resumed["lab_key"] == fresh["lab_key"]
+        assert resumed["ticket"] == anna["ticket"]
+        assert resumed["ticket"]["nodes"][0]["image"] == "debian12.qcow2"
+        assert fresh["ticket"]["nodes"][0]["image"] == "debian-r2.qcow2"
+        assert (await project(2))["project_id"] == fresh["project_id"]
+        report, = await revisions.collect(env.services)
+        assert "catalog_labs" not in report["retained"]
+        assert report["retained"]["derived_images"] == report["retained"]["workspaces"] == 1
+
+        response = await env.client.post("/api/v1/purges", json={"user_id": 1, "instance_id": 1})
+        assert response.json()["workspaces"] == 1
+        replacement = await project(1)
+        assert replacement["project_id"] != anna["project_id"]
+        assert replacement["ticket"]["nodes"][0]["image"] == "debian-r2.qcow2"
+        prepared = lab()
+        prepared["nodes"][0]["image"] = "d-ab"
+        assert (await project(3, prepared))["ticket"]["nodes"][0]["image"] == "d-ab.qcow2"
+
+
+async def test_collection_needs_every_inventory_and_retries_after_lost_reply(tmp_path, dsn, monkeypatch):
+    from unittest.mock import AsyncMock
+    from lab_manager import revisions
+    from lab_manager.images import ImageError
+    from test_derived import catalog, lab
+    import pytest
+
+    configured = catalog()
+    async with make_env(tmp_path, dsn, images=configured, sites=limited_sites(images=["debian12"])) as env:
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+        original = configured["debian12"]
+        configured["debian12"] = original.model_copy(update={"file": "next.qcow2", "sha256": "sha256:" + "f"*64})
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+        state = AsyncMock(side_effect=["referenced", "unused", "unused", TimeoutError("lost response"), "removed"])
+        monkeypatch.setattr(revisions, "file_state", state)
+        async def sweep():
+            report, = await revisions.collect(env.services, apply=True)
+            return report
+
+        assert (await sweep())["storage"] == "referenced"
+        assert (await sweep())["grace_days"] == 7
+        async with env.services.pool.connection() as conn:
+            await conn.execute("UPDATE image_revisions SET unused_since=now()-interval '8 days' WHERE id='debian12'")
+        assert (await sweep())["unavailable"] == "lost response"
+        assert (await start_def(env, lab())).status_code == 201
+        assert (await sweep())["storage"] == "removed"
+        assert await revisions.collect(env.services) == []
+        with pytest.raises(ImageError, match="withdrawn"):
+            async with env.services.pool.connection() as conn:
+                await revisions.register(conn, {"debian12": original})
+
+
+async def test_first_start_records_checksum_without_editing_catalog(tmp_path, dsn, monkeypatch):
+    from unittest.mock import AsyncMock
+    import pytest
+    from lab_manager import revisions
+    from lab_manager.images import ImageError
+
+    base = IMAGES["debian12"].model_copy(update={"sha256": None})
+    configured = {base.id: base}
+    async with make_env(tmp_path, dsn, images=configured) as env:
+        monkeypatch.setattr(revisions, "storage_node", AsyncMock(return_value="pve1"))
+        monkeypatch.setattr(env.services.agent, "base_digest",
+                            AsyncMock(side_effect=["sha256:" + "1" * 64, "sha256:" + "2" * 64]))
+        verified = await revisions.verified_catalog(env.services)
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, verified)
+        assert configured[base.id].sha256 is None
+        assert (await env.services.derived.catalog("main"))[base.id].sha256 == "sha256:" + "1" * 64
+        with pytest.raises(ImageError, match="immutable image"):
+            changed = await revisions.verified_catalog(env.services)
+            async with env.services.pool.connection() as conn:
+                await revisions.register(conn, changed)
+
+
+async def test_legacy_revision_in_published_lab_floats_but_existing_project_keeps_parameters(tmp_path, dsn):
+    from lab_manager import revisions
+    from test_derived import catalog, lab
+    from test_purge import stop
+
+    configured = catalog()
+    base = configured["debian12"]
+    async with make_env(tmp_path, dsn, images=configured) as env:
+        async def rotate(file, adapters):
+            configured[base.id] = base.model_copy(update={"file": file, "adapters": adapters})
+            async with env.services.pool.connection() as conn:
+                await revisions.register(conn, configured)
+
+        await rotate(base.file, base.adapters)
+        await rotate("second.qcow2", base.adapters)
+        revisions_by_id = await env.services.derived.catalog("main")
+        old = next(i.id for i in revisions_by_id.values() if i.file == "second.qcow2")
+        definition = lab()
+        definition["nodes"][0].update(image=old, adapters=2)
+        first = (await start_def(env, definition)).json()
+        await env.run()
+        await stop(env, first["session_id"])
+        await rotate("third.qcow2", base.adapters.model_copy(update={"default": 1, "max": 1}))
+        resumed = (await start_def(env, definition)).json()
+        assert first["lab_def"] == resumed["lab_def"]
+        rows = [await env.services.store.session(s["session_id"]) for s in [first, resumed]]
+        assert rows[0]["project_id"] == rows[1]["project_id"]
+        assert (await start_def(env, definition, user_id=2)).status_code == 422
+        definition["nodes"][0]["adapters"] = 1
+        fresh = (await start_def(env, definition, user_id=2)).json()
+        session = await env.services.store.session(fresh["session_id"])
+        ws = await env.services.store.workspace(session["workspace_id"])
+        assert ws["ticket"]["nodes"][0]["image"] == "third.qcow2"
+
+
+async def test_file_catalog_lab_chooses_new_base_only_for_new_project(tmp_path, dsn):
+    from lab_manager import revisions
+    from test_derived import catalog
+    from test_purge import start, stop
+
+    configured = catalog()
+    async with make_env(tmp_path, dsn, images=configured) as env:
+        async def disk(user):
+            response = await start(env, user=user)
+            session = await env.services.store.session(response["session_id"])
+            ws = await env.services.store.workspace(session["workspace_id"])
+            await env.run()
+            await stop(env, response["session_id"])
+            return next(n["image"] for n in ws["ticket"]["nodes"] if n["kind"] == "qemu")
+
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+        assert await disk(1) == "debian12.qcow2"
+        configured["debian12"] = configured["debian12"].model_copy(update={"file": "debian-r2.qcow2"})
+        async with env.services.pool.connection() as conn:
+            await revisions.register(conn, configured)
+        assert await disk(1) == "debian12.qcow2"
+        assert await disk(2) == "debian-r2.qcow2"
+
+
+def test_resolving_images_preserves_the_input_size_limit_and_published_hash(monkeypatch):
+    from lab_manager import labdef, revisions
+    from lab_manager.config import SiteLimits
+    from test_derived import catalog, lab
+
+    document = lab()
+    base = catalog()["debian12"]
+    revision = base.model_copy(update={"id": "rev-example-with-a-long-name", "uplink_port": 0})
+    images = {base.id: base, revision.id: revision}
+    expected = labdef.check(document, images, SiteLimits()).lab_def
+    monkeypatch.setattr(labdef, "MAX_SIZE", len(labdef.canonical(document).encode()))
+    checked = revisions.check_project(document, images, {base.id: revisions.Binding(base.id, revision.id, None)},
+                                      SiteLimits(), 1024)
+    assert checked.lab_def == expected
+    assert checked.definition["nodes"][0]["image"] == revision.id
+    assert checked.definition["nodes"][0]["uplink_port"] == 0

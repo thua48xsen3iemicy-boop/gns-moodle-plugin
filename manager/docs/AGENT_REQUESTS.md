@@ -181,3 +181,14 @@ workspace помечается на удаление (CONTRACTS §2.10), и ег
 
 Ответ `200 {"student_key", "project_id", "deleted"}`, `deleted: false` — удалять было нечего (и каталога студента нет).
 Сбой ФС — `503 STORAGE_UNAVAILABLE`; менеджер повторит позже.
+
+## Базовые ревизии QEMU (агент 1.5)
+
+Агент с общей `LAB_IMAGES_DIR` сообщает `image_revisions: true` в `/capabilities`.
+Менеджер вызывает по mTLS `POST /images/base-digest` с `{"file":"debian12.qcow2"}`
+и получает `{"sha256":"sha256:<64 hex>"}`. `POST /images/retired-file` принимает те же
+`file`, обязательный `sha256` и необязательный `remove` (по умолчанию false).
+Агент проверяет проекты, их QCOW2 backing и каталог QEMU. Результат `state` равен
+`referenced`, `unused` или `removed`. Менеджер отправляет `remove: true` после
+регистрации постоянного запрета запуска и повторного использования имени. Агент повторяет
+проверку перед удалением. После потери ответа повтор с тем же именем и хешем идемпотентен.

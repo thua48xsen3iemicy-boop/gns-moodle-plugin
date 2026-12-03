@@ -8,6 +8,7 @@ import time
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import revisions
 from .agent_client import AgentError, AgentUncertain
 from .slot_client import SlotError
 from .ownership import command_scope
@@ -63,9 +64,9 @@ class DerivedImages:
         except Exception:  # Capability discovery cannot disable the existing API.
             return False
 
-    async def catalog(self, site):
-        images = dict(self.settings.images or {})
+    async def catalog(self, site, bindings=None):
         async with self.store.pool.connection() as conn:
+            images = await revisions.catalog(conn, self.settings.images, bindings)
             cur = await conn.execute('SELECT * FROM derived_images WHERE site = %s', (site,))
             rows = await cur.fetchall()
         for row in rows:
@@ -387,7 +388,7 @@ def register_routes(app, services, site_of, own_session, error):
             raise error(400, 'invalid_request', 'At least one non-null property is required')
         catalog = await images.catalog(site.slug)
         image = catalog.get(image_id)
-        if not image or not site.limits.allows(image.derived['base'] if image.derived else image.id):
+        if not image or not site.limits.allows(image.limit_id):
             raise error(404, 'not_found', 'Unknown image')
         if not image.derived:
             raise error(409, 'image_static', 'Administrator image is immutable')

@@ -295,6 +295,24 @@ def test_lab_slot_2_on_a_line_takes_binary_input_and_control_text(line_node):
     assert server.received == b"ls\r"
 
 
+def test_an_extra_line_accepts_only_a_live_terminal_reply(line_node):
+    client, pid, nid, _, server = line_node
+    url = f"/v1/console/{pid}/{nid}?line=1&terminal=2"
+    protocols = ["lab-slot.2", "lab-slot", "bearer.console-token"]
+    reply = '{"reply":"\\u001b[2;3R"}'
+    query = b"\x1b[6n"
+    with client.websocket_connect(url, subprotocols=protocols) as ws:
+        assert ws.receive_text() == "terminal-2"
+        receive_until(ws, b"login: ")
+        ws.send_text(reply)
+        ws.send_bytes(query)
+        assert receive_until(ws, query) == b"got:" + query
+        ws.send_text(reply)
+        assert receive_until(ws, b"\x1b[2;3R") == b"got:\x1b[2;3R"
+        leave(ws, lambda: not server.active)
+    assert server.received == query + b"\x1b[2;3R"
+
+
 @pytest.mark.parametrize("query", ["?line=2", "?line=4", "?line=x"])
 def test_a_line_the_node_does_not_have_is_refused(line_node, query):
     client, pid, nid, _, _ = line_node

@@ -334,7 +334,7 @@ def slot_identity(root, entries):
     nested = read_json(Path(root) / "slot/release.json")
     require(isinstance(nested, dict) and set(nested) == {"version", "build_id", "files"},
             "Unsupported Slot manifest")
-    require(nested["version"] == "0.33.0" and isinstance(nested["build_id"], str)
+    require(nested["version"] in ("0.33.0", "0.33.1") and isinstance(nested["build_id"], str)
             and nested["build_id"] and isinstance(nested["files"], dict)
             and SLOT_REQUIRED <= nested["files"].keys(), "Incomplete Slot identity")
     require(nested["files"] == slot_projection(entries), "Nested Slot manifest disagrees with payload")
@@ -585,6 +585,7 @@ SOURCE_FILES = (
     'manager/lab_manager/errors.py',
     'manager/lab_manager/facts.py',
     'manager/lab_manager/images.py',
+    'manager/lab_manager/revisions.py',
     'manager/lab_manager/ifnames.py',
     'manager/lab_manager/iosconfig.py',
     'manager/lab_manager/labdef.py',
@@ -610,6 +611,7 @@ SOURCE_FILES = (
     'manager/lab_manager/migrations/016_forecast.sql',
     'manager/lab_manager/migrations/017_activity_checks.sql',
     'manager/lab_manager/migrations/018_workspace_vars.sql',
+    'manager/lab_manager/migrations/019_image_revisions.sql',
     'manager/lab_manager/migrations/__init__.py',
     'manager/lab_manager/orchestrator.py',
     'manager/lab_manager/netconfig.py',

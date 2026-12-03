@@ -1,5 +1,6 @@
 """Console WebSocket as used by the console gateway: console-only token, clean output."""
 
+import json
 import socket
 import threading
 from uuid import uuid4
@@ -152,6 +153,49 @@ def test_the_replay_asks_the_terminal_nothing():
     assert b"\x1b[6n" in history.nodes["n1"].data
 
 
+def test_legacy_history_drops_eight_bit_queries_and_incomplete_controls():
+    from api.console import ConsoleHistory
+
+    history, first = ConsoleHistory(), object()
+    history.opened("p", "n", first)
+    data = b"start\xc2\x90$qm\xc2\x9c\x1bP$qinvalid\xc2\x9c\x1b[?1004h prompt\x1b[6"
+    history.record("n", first, data)
+    assert history.opened("p", "n", object()) == b"start prompt"
+    assert history.opened("p", "n", object(), filtered=False) == data
+
+
+def test_only_fresh_live_queries_get_replies_from_one_console(monkeypatch):
+    from api import console
+
+    clock = [5.0]
+    monkeypatch.setattr(console, "monotonic", lambda: clock[0])
+    history, first, second = console.ConsoleHistory(), object(), object()
+    reply = b"\x1b[8;24R"
+    settings = b"\x1bP1$r0m\x1b\\"
+    history.opened("p", "n", first)
+    history.opened("p", "n", second)
+    assert not history.accept_reply("n", first, reply)
+    history.record("n", first, b"\x1b[6")
+    assert not history.accept_reply("n", first, reply)
+    history.record("n", second, b"\x1b[6n")
+    assert not history.accept_reply("n", first, reply)
+    history.record("n", first, b"n\x1b[6n\xc2\x90$qm\xc2\x9c")
+    assert history.accept_reply("n", first, reply)
+    assert not history.accept_reply("n", second, reply)
+    assert history.accept_reply("n", first, reply)
+    assert not history.accept_reply("n", first, reply)
+    assert not history.accept_reply("n", first, b"text")
+    assert history.accept_reply("n", first, settings)
+    history.record("n", first, b"\x1b[6n")
+    clock[0] += console.REPLY_TIMEOUT
+    assert not history.accept_reply("n", first, reply)
+    history.record("n", first, b"\x1b[6n")
+    history.closed("n", first)
+    history.closed("n", second)
+    history.opened("p", "n", second, filtered=False)
+    assert not history.accept_reply("n", second, reply)
+
+
 def test_history_off(monkeypatch):
     from api.console import ConsoleHistory
 
@@ -218,3 +262,29 @@ def test_a_new_console_gets_the_history_only_when_it_asks(mock_server, monkeypat
     with client.websocket_connect(f"/v1/console/{pid}/{nid}?history=1", subprotocols=protocols) as ws:
         assert ws.receive_bytes() == b"boot log\r\nR1> x"
     assert client.app.state.console_history.nodes[nid].writers == []
+
+
+def test_tagged_history_and_live_replies_on_the_console_socket(mock_server, monkeypatch, chatty_port):
+    monkeypatch.setenv("SLOT_CONSOLE_TOKEN", "console-token")
+    client, projects, nodes = mock_server
+    pid, nid = add_node(nodes, projects, chatty_port)
+    url = f"/v1/console/{pid}/{nid}?terminal=2&history=1"
+    protocols = ["lab-slot.2", "lab-slot", "bearer.console-token"]
+    request, reply = b"\x1b[6n", "\x1b[1;2R"
+    with client.websocket_connect(url, subprotocols=protocols) as ws:
+        assert ws.receive_text() == "terminal-2"
+        assert ws.receive_bytes() == b"boot log\r\nR1> "
+        ws.send_bytes(request)  # The fake serial backend echoes it, supplying a live query.
+        assert ws.receive_bytes() == request
+        ws.send_text(json.dumps({"reply": reply}))
+        assert ws.receive_bytes() == reply.encode()
+        ws.send_text(json.dumps({"reply": reply}))
+        ws.send_bytes(b"ordinary typing")
+        assert ws.receive_bytes() == b"ordinary typing"
+    with client.websocket_connect(url, subprotocols=protocols) as ws:
+        assert ws.receive_text() == "terminal-2"
+        assert ws.receive_text() == "history"
+        assert request in ws.receive_bytes()
+        ws.send_text(json.dumps({"reply": reply}))
+        ws.send_bytes(b"x")
+        assert ws.receive_bytes() == b"x"

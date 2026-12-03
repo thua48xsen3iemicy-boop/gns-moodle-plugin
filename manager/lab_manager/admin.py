@@ -45,6 +45,20 @@ async def _with_services(fn):
         await services.close()
 
 
+def cmd_image_revisions(args):
+    from .revisions import collect
+
+    async def report(services):
+        if args.catalog:
+            async with services.pool.connection() as conn:
+                rows = await (await conn.execute("SELECT file, description->>'sha256' AS sha256 "
+                                                 "FROM image_revisions WHERE NOT removed ORDER BY file")).fetchall()
+            return {"images": [dict(row, kind="qemu") for row in rows]}
+        return await collect(services)
+
+    print(json.dumps(asyncio.run(_with_services(report)), ensure_ascii=False, indent=2))
+
+
 def cmd_migrate(args):
     applied = migrate(_settings().database_url)
     print(json.dumps({"applied": applied, "version": latest_version()}))
@@ -274,6 +288,9 @@ def cmd_maintenance(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="lab_manager.admin")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    images = sub.add_parser("image-revisions", help="show what retains each retired base")
+    images.add_argument("--catalog", action="store_true", help="export current and archived base checksums for audit")
+    images.set_defaults(fn=cmd_image_revisions)
     sub.add_parser("migrate").set_defaults(fn=cmd_migrate)
     sub.add_parser("check-config").set_defaults(fn=cmd_check_config)
     sub.add_parser("check").set_defaults(fn=cmd_check)

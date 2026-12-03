@@ -323,5 +323,10 @@ function xmldb_gns3lab_upgrade($oldversion): bool {
         upgrade_mod_savepoint(true, 2026120200, 'gns3lab');
     }
 
+    if ($oldversion < 2026120202) {
+        unset_config('withdrawnimages', 'gns3lab');
+        upgrade_mod_savepoint(true, 2026120202, 'gns3lab');
+    }
+
     return true;
 }

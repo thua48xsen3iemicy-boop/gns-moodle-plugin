@@ -1,4 +1,4 @@
-# Lab Node Agent 1.4.1 — Proxmox LXC + CephFS
+# Lab Node Agent 1.5.0 — Proxmox LXC + CephFS
 
 Small **privileged helper** for each Proxmox VE cluster node. **mTLS required**. The standard Proxmox API with its limited-permission token should still handle cloning, networks, CPU/RAM, resource discovery and normal cluster orchestration.
 
@@ -440,3 +440,9 @@ itself. A state directory replaced by a symlink is skipped. It shares the studen
 and answers `409 STUDENT_DIR_BUSY` while any local CT has the directory as `mp1`; the manager makes sure no slot
 on any node holds it. Answer `200 {"student_key", "project_id", "deleted"}`, `deleted: false` when there was
 nothing to delete (also a missing student directory).
+
+## Сборка мусора для базовых QCOW2
+
+С общей `LAB_IMAGES_DIR` менеджер может запросить SHA-256 базы и проверить архивный файл
+на зависимости в проектах и дисках CephFS. Имена ограничены файлами базы в `QEMU/`.
+Контракт маршрутов — [AGENT_REQUESTS.md](../manager/docs/AGENT_REQUESTS.md#базовые-ревизии-qemu-агент-15).

@@ -225,6 +225,15 @@ class AgentClient:
         except AgentError:
             return {}
 
+    async def base_digest(self, node, filename):
+        body = await self._call("POST", node, "/images/base-digest", json={"file": filename}, timeout=3610)
+        return body["sha256"]
+
+    async def retired_file(self, node, filename, checksum, remove):
+        return await self._call("POST", node, "/images/retired-file",
+                                json={"file": filename, "sha256": checksum, "remove": remove},
+                                timeout=3610, mutating=remove)
+
     async def capture_image(self, node, body, timeout):
         return await self._call("POST", node, "/images/capture", json=body, timeout=timeout)
 
