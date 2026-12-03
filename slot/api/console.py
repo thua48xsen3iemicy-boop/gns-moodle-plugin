@@ -16,6 +16,8 @@ import asyncio
 import json
 import os
 import re
+from collections import deque
+from time import monotonic
 from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -30,6 +32,8 @@ router = APIRouter(tags=["console"])
 # ones (compute/base_node.py), so nothing below is a VNC console of a node.
 VNC_PORTS = range(5900, 65536)
 PROTOCOL, PROTOCOL_2 = "lab-slot", "lab-slot.2"
+TERMINAL_CONTROL = "terminal-2"
+TERMINAL_HISTORY = "history"
 
 
 def window_sizes(app):
@@ -57,22 +61,54 @@ LINE_SEARCH = 4096
 # Replayed from the history they are asked again, long after the program stopped waiting: systemd 257 (Debian 13) measures
 # a serial console when serial-getty starts, and the answers landed at the login prompt as "^[[5;1R^[[15;91R".
 # They draw nothing, so the replay goes without them.
+CSI, DCS, OSC, ST = rb"(?:\x1b\[|\xc2\x9b)", rb"(?:\x1bP|\xc2\x90)", rb"(?:\x1b\]|\xc2\x9d)", rb"(?:\x1b\\|\xc2\x9c)"
+SETTINGS_QUERY = DCS + rb"\$q[ -~]*" + ST
 TERMINAL_QUERY = re.compile(
-    rb"\x1b\[[?>=]?[0-9;]*[cn]"
-    rb"|\x1b\[[0-9;]*t"
-    rb"|\x1b\[\??[0-9;]*\$p"
-    rb"|\x1bP\$q[^\x1b]*\x1b\\"
-    rb"|\x1b\][0-9;]*\?(?:\x07|\x1b\\)"
+    CSI + rb"(?:[?>=]?[0-9;]*[cn]|[0-9;]*t|\??[0-9;]*\$p|\?1004h)"
+    + rb"|" + SETTINGS_QUERY
+    + rb"|" + OSC + rb"[0-9;?]*\?(?:\x07|" + ST + rb")"
 )
+INCOMPLETE_CONTROL = re.compile(
+    rb"(?:\x1b|" + CSI + rb"[0-?]*[ -/]*|" + DCS + rb"[ -~]*\x1b?|" + OSC + rb"[ -~]*\x1b?)\Z"
+)
+
+LIVE_QUERY = re.compile(
+    rb"(?P<cursor>" + CSI + rb"0*6n)|(?P<private_cursor>" + CSI + rb"\?0*6n)"
+    rb"|(?P<settings>" + SETTINGS_QUERY + rb")"
+)
+LIVE_REPLY = re.compile(
+    rb"(?P<cursor>\x1b\[[0-9]+;[0-9]+R)|(?P<private_cursor>\x1b\[\?[0-9]+;[0-9]+R)"
+    rb"|(?P<settings>\x1bP[01]\$r[ -~]*\x1b\\)"
+)
+# systemd 257 waits 333 ms for two cursor reports on the serial device. Leave time for the last hop to the guest.
+REPLY_TIMEOUT = 0.25
+QUERY_TAIL = 256
+MAX_PENDING_REPLIES = 16
+
+
+def terminal_reply(frame):
+    """The automatic reply carried in a negotiated text control frame, never ordinary keyboard input."""
+    try:
+        message = json.loads(frame)
+    except ValueError:
+        return None
+    reply = message.get("reply") if isinstance(message, dict) else None
+    if not isinstance(reply, str) or not 0 < len(reply) <= QUERY_TAIL or not reply.isascii():
+        return None
+    return reply.encode("ascii")
 
 
 class _NodeHistory:
-    __slots__ = ("pid", "data", "writers")
+    __slots__ = ("pid", "data", "writers", "query_tail", "pending", "responder", "responder_until")
 
     def __init__(self, pid):
         self.pid = pid
         self.data = bytearray()
         self.writers = []  # open consoles of the node, oldest first; only the oldest records
+        self.query_tail = b""
+        self.pending = {}
+        self.responder = None
+        self.responder_until = 0
 
 
 class ConsoleHistory:
@@ -85,21 +121,33 @@ class ConsoleHistory:
     def __init__(self):
         self.nodes = {}
 
-    def opened(self, pid, node_id, console):
-        """Registers a console and returns the history to replay to it (taken before it records anything), without
-        the questions to the terminal (TERMINAL_QUERY): answered now, they would reach the guest as typed input."""
+    def opened(self, pid, node_id, console, *, filtered=True):
+        """Register a console and snapshot its history. Legacy terminals need the slot to strip queries."""
         for other in [n for n, e in self.nodes.items() if e.pid != pid]:
             del self.nodes[other]  # another lab runs in the slot now
         entry = self.nodes.get(node_id)
         if entry is None:
             entry = self.nodes[node_id] = _NodeHistory(pid)
         entry.writers.append(console)
-        return TERMINAL_QUERY.sub(b"", bytes(entry.data))
+        past = bytes(entry.data)
+        if not filtered:
+            return past
+        # Trim the unfinished control at the end before removing complete queries. Otherwise a clean suffix could
+        # be mistaken for part of an earlier DCS or OSC.
+        return TERMINAL_QUERY.sub(b"", INCOMPLETE_CONTROL.sub(b"", past))
 
     def record(self, node_id, console, data):
         entry = self.nodes.get(node_id)
         if entry is None or not entry.writers or entry.writers[0] is not console:
             return
+        # A query can span reads. Watch the live stream once, even if several browsers see the same output.
+        stream = entry.query_tail + data
+        now = monotonic()
+        for match in LIVE_QUERY.finditer(stream):
+            if match.end() > len(entry.query_tail):
+                pending = entry.pending.setdefault(match.lastgroup, deque(maxlen=MAX_PENDING_REPLIES))
+                pending.append(now + REPLY_TIMEOUT)
+        entry.query_tail = stream[-QUERY_TAIL:]
         limit = history_limit()
         entry.data += data
         excess = len(entry.data) - limit
@@ -107,10 +155,46 @@ class ConsoleHistory:
             cut = entry.data.find(b"\n", excess, excess + LINE_SEARCH)
             del entry.data[:excess if cut < 0 else cut + 1]
 
+    def accept_reply(self, node_id, console, reply):
+        """A fresh live query earns one reply for the node's line, even with several writable consoles."""
+        entry = self.nodes.get(node_id)
+        match = LIVE_REPLY.fullmatch(reply)
+        pending = entry.pending.get(match.lastgroup) if entry is not None and match else None
+        if not pending:
+            return False
+        now = monotonic()
+        if now < entry.responder_until and entry.responder is not console:
+            return False
+        while pending and pending[0] <= now:
+            pending.popleft()
+        if pending:
+            pending.popleft()
+            entry.responder = console
+            entry.responder_until = now + REPLY_TIMEOUT
+            return True
+        return False
+
     def closed(self, node_id, console):
         entry = self.nodes.get(node_id)
         if entry is not None and console in entry.writers:
+            if entry.writers[0] is console:
+                entry.query_tail = b""
             entry.writers.remove(console)  # the history stays for the next console
+            if entry.responder is console:
+                entry.responder = None
+                entry.responder_until = 0
+            if not entry.writers:
+                entry.pending.clear()
+
+
+async def send_history(websocket, past, terminal_control):
+    """Opt-in terminals distinguish replay from live bytes, even when there is no history to send."""
+    if terminal_control:
+        await websocket.send_text(TERMINAL_CONTROL)
+    if past and websocket.query_params.get("history") == "1":
+        if terminal_control:
+            await websocket.send_text(TERMINAL_HISTORY)
+        await websocket.send_bytes(past)
 
 
 def line_hub(app):
@@ -257,6 +341,7 @@ async def console_ws(websocket: WebSocket, project_id: UUID, node_id: UUID):
 
     offered = offered_protocols(websocket.headers.get("sec-websocket-protocol"))
     control = console_type == "telnet" and PROTOCOL_2 in offered
+    terminal_control = control and websocket.query_params.get("terminal") == "2"
     await websocket.accept(subprotocol=PROTOCOL_2 if control else PROTOCOL)
     if console_type == "vnc":
         await bridge_vnc(websocket, reader, writer)
@@ -264,7 +349,8 @@ async def console_ws(websocket: WebSocket, project_id: UUID, node_id: UUID):
     stripper = TelnetStripper()
     history = console_history(websocket.app)
     me = object()  # this console in the history of the node
-    past = history.opened(str(project_id), str(node_id), me)
+    hkey = str(node_id)
+    past = history.opened(str(project_id), hkey, me, filtered=not terminal_control)
     # Only a QEMU node can have a guest agent; whether it has one and runs Linux is asked when a size comes.
     lifecycle = getattr(websocket.app.state, "lifecycle", None)
     sizes = None
@@ -283,7 +369,7 @@ async def console_ws(websocket: WebSocket, project_id: UUID, node_id: UUID):
                 writer.write(reply)
                 await writer.drain()
             if text:
-                history.record(str(node_id), me, text)
+                history.record(hkey, me, text)
                 await websocket.send_bytes(text)
 
     async def to_telnet():
@@ -292,13 +378,17 @@ async def console_ws(websocket: WebSocket, project_id: UUID, node_id: UUID):
             if packet["type"] == "websocket.disconnect":
                 return
             if control:
-                if packet.get("text") is not None:
-                    size = parse_control(packet["text"])
-                    if size and sizes is not None:
-                        sizes.resize(lifecycle, str(node_id), *size)
-                    continue  # control frames never reach the console
+                frame = packet.get("text")
                 data = packet.get("bytes") or b""
-                if data and sizes is not None:
+                if frame is not None:
+                    size = parse_control(frame)
+                    if size and sizes is not None:
+                        sizes.resize(lifecycle, hkey, *size)
+                    reply = terminal_reply(frame) if terminal_control and size is None else None
+                    if reply is None or not history.accept_reply(hkey, me, reply):
+                        continue
+                    data = reply
+                elif data and sizes is not None:
                     sizes.touch(lifecycle, str(node_id))
             else:
                 data = packet.get("bytes") or (packet.get("text") or "").encode()
@@ -307,8 +397,7 @@ async def console_ws(websocket: WebSocket, project_id: UUID, node_id: UUID):
 
     tasks = []
     try:
-        if past and websocket.query_params.get("history") == "1":
-            await websocket.send_bytes(past)  # before the live output, which is read only after this
+        await send_history(websocket, past, terminal_control)
         tasks = [asyncio.create_task(to_browser()), asyncio.create_task(to_telnet())]
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for t in pending:
@@ -322,7 +411,7 @@ async def console_ws(websocket: WebSocket, project_id: UUID, node_id: UUID):
         for t in tasks:
             t.cancel()  # also when the handler itself is cancelled
         await asyncio.gather(*tasks, return_exceptions=True)
-        history.closed(str(node_id), me)
+        history.closed(hkey, me)
         if sizes is not None:
             sizes.closed(str(node_id))
         writer.close()
@@ -349,10 +438,11 @@ async def line_console(websocket: WebSocket, pid, node_id, line, node):
         return
     offered = offered_protocols(websocket.headers.get("sec-websocket-protocol"))
     control = PROTOCOL_2 in offered
+    terminal_control = control and websocket.query_params.get("terminal") == "2"
     history = console_history(websocket.app)
     me = object()
     hkey = line_key(node_id, line)
-    past = history.opened(pid, hkey, me)
+    past = history.opened(pid, hkey, me, filtered=not terminal_control)
     lifecycle = getattr(websocket.app.state, "lifecycle", None)
     guest = lifecycle is not None and getattr(websocket.app.state, "initialized", False)
     sizes = window_sizes(websocket.app) if control and guest else None
@@ -376,12 +466,16 @@ async def line_console(websocket: WebSocket, pid, node_id, line, node):
                 gone = True
                 return
             if control:
-                if packet.get("text") is not None:
-                    size = parse_control(packet["text"])
+                frame = packet.get("text")
+                data = packet.get("bytes") or b""
+                if frame is not None:
+                    size = parse_control(frame)
                     if size and sizes is not None:
                         sizes.resize(lifecycle, node_id, *size, line=line)
+                    reply = terminal_reply(frame) if terminal_control and size is None else None
+                    if reply is not None and history.accept_reply(hkey, me, reply):
+                        await hubs.write(hub, reply)
                     continue
-                data = packet.get("bytes") or b""
                 if data and sizes is not None:
                     sizes.touch(lifecycle, node_id, line=line)
             else:
@@ -399,8 +493,7 @@ async def line_console(websocket: WebSocket, pid, node_id, line, node):
     tasks = []
     try:
         await websocket.accept(subprotocol=PROTOCOL_2 if control else PROTOCOL)
-        if past and websocket.query_params.get("history") == "1":
-            await websocket.send_bytes(past)
+        await send_history(websocket, past, terminal_control)
         tasks = [asyncio.create_task(to_browser()), asyncio.create_task(to_line())]
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for t in pending:
