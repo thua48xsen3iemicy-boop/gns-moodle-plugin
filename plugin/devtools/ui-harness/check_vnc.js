@@ -122,7 +122,7 @@ const openConsole = async(page, id) => {
             env: {...process.env, HARNESS_SLOT_URL: `ws://127.0.0.1:${PORTS.slot}`}, stdio: 'ignore',
         }),
     ];
-    const browser = await chromium.launch();
+    const browser = await chromium.launch({executablePath: process.env.CHROMIUM_BIN || undefined});
     try {
         const ready = await until(async() => (await request('GET', `http://127.0.0.1:${PORTS.mock}/mock/vnc/x`)).status === 404
             && (await request('GET', `${BASE}/gw/stats`)).status === 200, 15000);
@@ -383,6 +383,65 @@ const openConsole = async(page, id) => {
         const tap = await until(async() => (await screenOf()).events.slice(eventsBefore).find(e => e.type === 'pointer' && (e.mask & 1)));
         check('phone: a tap on the screen is a click at that place (160,100)',
             !!tap && Math.abs(tap.x - 160) <= 6 && Math.abs(tap.y - 100) <= 6, JSON.stringify(tap));
+
+        const gesture = async(start, end) => {
+            for (const [type, points] of [['touchStart', start], ['touchMove', end], ['touchEnd', []]]) {
+                await cdp.send('Input.dispatchTouchEvent', {type, touchPoints: points.map(([x, y], id) => ({x, y, id}))});
+            }
+        };
+        const centerX = cb.x + cb.width / 2, centerY = cb.y + cb.height / 2;
+        const pair = (span, shift = 0) => [[centerX - span + shift, centerY], [centerX + span + shift, centerY]];
+        const beforeZoom = (await screenOf()).events.length;
+        await gesture(pair(30), pair(85));
+        const zoomed = await until(async() => {
+            const box = await sheet.boundingBox();
+            return box && box.width > cb.width * 2 ? box : null;
+        });
+        check('phone: pinch enlarges the image without changing the guest resolution',
+            !!zoomed && (await sheet.evaluate(canvas => canvas.width === 320 && canvas.height === 200)));
+        await gesture(pair(50), pair(50, 55));
+        const panned = await sheet.boundingBox();
+        check('phone: moving two fingers together pans the enlarged image', !!zoomed && panned.x > zoomed.x + 35);
+        const zoomEvents = (await screenOf()).events.slice(beforeZoom);
+        check('phone: zoom and pan send no guest keys or wheel events',
+            !zoomEvents.some(event => event.type === 'key' || (event.type === 'pointer' && event.mask)));
+
+        const beforeZoomTap = (await screenOf()).events.length;
+        await mobile.touchscreen.tap(centerX, centerY);
+        const zoomTap = await until(async() => (await screenOf()).events.slice(beforeZoomTap).find(e => e.type === 'pointer' && (e.mask & 1)));
+        check('phone: a tap on the zoomed and panned screen maps to the guest',
+            !!zoomTap && Math.abs(zoomTap.x - (centerX - panned.x) * 320 / panned.width) <= 4 &&
+            Math.abs(zoomTap.y - (centerY - panned.y) * 200 / panned.height) <= 4, JSON.stringify(zoomTap));
+        await gesture(pair(100), pair(20));
+        check('phone: pinching back restores the fitted image and leaves the sheet open',
+            !!(await until(async() => Math.abs((await sheet.boundingBox())?.width - cb.width) <= 1)));
+
+        const keyboard = mobile.getByRole('button', {name: 'On-screen keyboard'});
+        const field = mobile.getByRole('textbox', {name: 'Type in the graphical console'});
+        await keyboard.tap();
+        const hasKeyboard = () => field.evaluate(input => document.activeElement === input);
+        check('phone: tapping the keyboard button focuses the editable field', await hasKeyboard());
+        await mobile.touchscreen.tap(centerX, centerY);
+        check('phone: clicking the guest does not take focus from the keyboard', await hasKeyboard());
+        const beforeTyping = (await screenOf()).events.length;
+        await cdp.send('Input.insertText', {text: 'hi'});
+        await cdp.send('Input.imeSetComposition', {text: 'я', selectionStart: 1, selectionEnd: 1});
+        await cdp.send('Input.insertText', {text: 'я'});
+        await sleep(30);
+        await field.evaluate(input => {
+            for (const inputType of ['deleteContentBackward', 'insertLineBreak']) {
+                input.dispatchEvent(new InputEvent('beforeinput', {inputType, bubbles: true, cancelable: true}));
+            }
+        });
+        const keysyms = [0x68, 0x69, 0x0100044f, 0xff08, 0xff0d];
+        const typed = await until(async() => {
+            const keys = (await screenOf()).events.slice(beforeTyping).filter(event => event.type === 'key');
+            return keys.length >= keysyms.length * 2 ? keys.map(event => [event.keysym, event.down]) : null;
+        });
+        check('phone: typing, IME, Backspace and Enter reach the guest once per key',
+            JSON.stringify(typed) === JSON.stringify(keysyms.flatMap(key => [[key, true], [key, false]])), JSON.stringify(typed));
+        await keyboard.tap();
+        check('phone: tapping the keyboard button again returns focus to the guest', !(await hasKeyboard()));
         await mobile.screenshot({path: path.join(SHOTS, '5-phone-sheet.png')});
         await phone.close();
     } catch (error) {

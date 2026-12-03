@@ -34,7 +34,7 @@ import {CISCO_TYPES, ConsoleConnection, KEYS, PORT_RE, THEME, loadXterm, note} f
 import {ConsoleWatch} from 'mod_gns3lab/consolewatch';
 import {SnipMenu} from 'mod_gns3lab/snipmenu';
 import {kindOf, notePrompt, snippetSet} from 'mod_gns3lab/snippets';
-import {VncConnection, fullScreenSize, loadNovnc} from 'mod_gns3lab/vnc';
+import {VncConnection, bindScreenZoom, fullScreenSize, loadNovnc} from 'mod_gns3lab/vnc';
 import {svgEl as el, hel, store, fill} from 'mod_gns3lab/dom';
 import {clamp, esc} from 'mod_gns3lab/model';
 
@@ -44,6 +44,7 @@ const ICON_MIN = '<svg viewBox="0 0 16 16"><path d="M3 12h10"/></svg>';
 const ICON_FOLD = '<svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>';
 const ICON_LIST = '<svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h6"/></svg>';
 const ICON_FULL = '<svg viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>';
+const ICON_KEYBOARD = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="3.5" width="14" height="9" rx="1.5"/><path d="M4 6.5h.01m2.66 0h.01m2.66 0h.01m2.66 0h.01M4 9.5h.01m2.5 0h3m2.5 0h.01"/></svg>';
 const ICON_PLUS = '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>';
 const ICON_UNFULL = '<svg viewBox="0 0 16 16"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg>';
 
@@ -89,8 +90,8 @@ const STATE_DOT = {open: 'open', connecting: 'wait', waiting: 'wait', stopped: '
  * One console: the terminal, its connection, the bar under it (snippets and font size).
  *
  * A node with a graphical console (console_type "vnc") gets a noVNC screen instead of the terminal, and instead of the
- * bar a tab at the right edge of the screen with Ctrl+Alt+Del and full screen. The views do not tell them apart: both
- * have a host, a connection in `conn` and the same methods.
+ * bar a tab at the right edge of the screen with Ctrl+Alt+Del and full screen. The phone also has a keyboard button.
+ * Both kinds of console have a host, a connection in `conn` and the same methods.
  */
 /**
  * Whether a key press moves between the open consoles: Shift+Left or Shift+Right, with no other modifier.
@@ -425,8 +426,8 @@ class Con {
     }
 
     /**
-     * The tab at the right edge of a screen (the top one is where desktops keep their panel): it opens a small menu with Ctrl+Alt+Del and full screen. Nothing else lies
-     * over the picture, and the screen takes the whole tile.
+     * The tab at the right edge opens a small menu with Ctrl+Alt+Del and full screen.
+     * On phones the keyboard button is at the bottom right.
      */
     buildScreenTab() {
         const o = this.owner, tools = hel('div', 'vnctools', this.host);
@@ -464,6 +465,19 @@ class Con {
                 if (this.conn && this.conn.ctrlAltDel()) this.focus();
                 else o.toast(fill(o.s('ui_not_connected'), this.n.name));
             });
+            const keyboard = hel('button', 'vncbtn vnc-keyboard-toggle', this.host);
+            keyboard.type = 'button';
+            keyboard.innerHTML = ICON_KEYBOARD;
+            keyboard.title = o.s('consolevnckeyboard');
+            keyboard.setAttribute('aria-label', keyboard.title);
+            keyboard.setAttribute('aria-pressed', 'false');
+            keyboard.disabled = true;
+            keyboard.addEventListener('pointerdown', e => e.preventDefault());
+            keyboard.addEventListener('click', () => {
+                if (document.activeElement === this.screenInput) this.conn.focus();
+                else this.screenInput.focus({preventScroll: true});
+            });
+            this.keyboardButton = keyboard;
         }
         if (document.fullscreenEnabled) {
             this.fullBtn = button(ICON_FULL, o.s('consolevncfullscreen'),
@@ -569,6 +583,7 @@ class Con {
         this.screen = hel('div', 'vncscreen', this.viewport);
         this.screen.setAttribute('role', 'group');
         this.screen.setAttribute('aria-label', fill(o.s('consolevnclabel'), this.n.name));
+        bindScreenZoom(this.viewport, this.screen);
         this.vnote = hel('div', 'vncnote', this.viewport);
         this.vnote.setAttribute('role', 'status');
         this.vnote.hidden = true;
@@ -592,6 +607,19 @@ class Con {
                 this.vnote.hidden = !text;
             },
         });
+        if (this.keyboardButton) {
+            const field = hel('textarea', 'vnc-keyboard-input', this.viewport);
+            field.tabIndex = -1;
+            field.setAttribute('aria-label', o.s('consolevnckeyboardinput'));
+            field.setAttribute('autocapitalize', 'off');
+            field.setAttribute('autocorrect', 'off');
+            field.setAttribute('autocomplete', 'off');
+            field.spellcheck = false;
+            field.addEventListener('focus', () => this.keyboardButton.setAttribute('aria-pressed', 'true'));
+            field.addEventListener('blur', () => this.keyboardButton.setAttribute('aria-pressed', 'false'));
+            this.screenInput = field;
+            this.conn.bindKeyboard(field);
+        }
         if (this.full && this.full.w) this.conn.fitTo(this.full);
         this.conn.connect();
     }
@@ -629,7 +657,7 @@ class Con {
         this.conn = new ConsoleConnection({
             api: o.api, cmid: o.cmid, userid: o.userid, nodeId: this.n.id, line: this.line, term: this.term, strings: o.strings,
             nodeStatus: () => o.nodeStatus(this.n.id),
-            transform: data => (this.pasted(data) ? '' : o.applyCtrl(data)),
+            transform: data => (this.pasted(data) ? '' : o.applyModifiers(data, this.key)),
             paced: CISCO_TYPES.includes(this.n.type),
             onState: state => this.setState(state),
         });
@@ -793,6 +821,10 @@ class Con {
 
     setState(state) {
         this.state = state;
+        if (this.keyboardButton) {
+            this.keyboardButton.disabled = state !== 'open' || this.conn.readonly;
+            if (state !== 'open') this.screenInput.blur();
+        }
         // The first picture of a screen is all the output there is (docs/lab-constructor/README.md §2.2).
         if (state === 'open' && this.vnc) this.owner.onScreen(this.n.id);
         this.owner.paintState(this);
@@ -968,7 +1000,8 @@ export class Consoles {
         this.diving = false;
         this.preDive = null;
         this.zTop = 10;
-        this.ctrl = false;
+        this.modifiers = new Map();
+        this.diveKey = null;
         this.linked = null;
         this.flows = new Map();
         const r = name => root.querySelector(`[data-region="${name}"]`);
@@ -1762,6 +1795,8 @@ export class Consoles {
     /* ---------------- phone: diving into a console ---------------- */
 
     enterDive(c) {
+        if (this.diveKey !== c.key) this.resetModifiers();
+        this.diveKey = c.key;
         if (!this.diving) this.preDive = {...this.stage.view};
         this.diving = true;
         this.active = c.key;
@@ -1792,6 +1827,8 @@ export class Consoles {
     }
 
     exitDive(restore) {
+        this.diveKey = null;
+        this.resetModifiers();
         this.diving = false;
         this.dive.hidden = true;
         this.stage.showDiveHint('');
@@ -1890,14 +1927,14 @@ export class Consoles {
             b.type = 'button';
             b.textContent = key.label;
             b.disabled = this.readonly;
-            const label = key.ctrl ? this.s('keyctrl') : key.key ? this.s(key.key) : '';
+            const label = key.key ? this.s(key.key) : '';
             if (label) {
                 b.title = label;
                 b.setAttribute('aria-label', label);
             }
-            if (key.ctrl) {
+            if (key.modifier) {
                 b.setAttribute('aria-pressed', 'false');
-                this.ctrlButton = b;
+                this.modifiers.set(key.label, b);
             }
             let focusedInput;
             b.addEventListener('pointerdown', e => {
@@ -1912,8 +1949,8 @@ export class Consoles {
                     field.focus({preventScroll: true});
                 }
                 focusedInput = null;
-                if (key.ctrl) {
-                    this.setCtrl(!this.ctrl);
+                if (key.modifier) {
+                    b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
                     return;
                 }
                 if (!c) return;
@@ -1928,21 +1965,23 @@ export class Consoles {
         });
     }
 
-    setCtrl(on) {
-        this.ctrl = on;
-        if (this.ctrlButton) this.ctrlButton.setAttribute('aria-pressed', String(on));
+    resetModifiers() {
+        this.modifiers.forEach(b => b.setAttribute('aria-pressed', 'false'));
     }
 
     /**
-     * The next typed letter becomes a control character while Ctrl of the strip is pressed.
+     * Encodes sticky Ctrl and Alt for typed characters. Toolbar keys and terminal escape sequences go through intact.
      *
      * @param {string} data Typed terminal input.
+     * @param {string} key Console receiving the input.
+     * @returns {string} Terminal data with the active modifiers applied.
      */
-    applyCtrl(data) {
-        if (!this.ctrl) return data;
-        this.setCtrl(false);
-        if (data.length === 1 && /[a-z@[\\\]^_]/i.test(data)) return String.fromCharCode(data.toUpperCase().charCodeAt(0) % 32);
-        return data;
+    applyModifiers(data, key) {
+        if (this.diveKey !== key || [...data].length !== 1) return data;
+        if (this.modifiers.get('Ctrl').getAttribute('aria-pressed') === 'true' && /^[a-z@[\\\]^_ ]$/i.test(data)) {
+            data = String.fromCharCode(data.toUpperCase().charCodeAt(0) % 32);
+        }
+        return this.modifiers.get('Alt').getAttribute('aria-pressed') === 'true' ? '\x1b' + data : data;
     }
 
     /* ---------------- controls ---------------- */
@@ -1999,7 +2038,7 @@ export class Consoles {
         let d0 = 0;
         const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
         this.dive.addEventListener('touchstart', e => {
-            d0 = e.touches.length === 2 ? dist(e.touches) : 0;
+            d0 = e.touches.length === 2 && !e.target.closest('.vncview') ? dist(e.touches) : 0;
         }, {passive: true});
         this.dive.addEventListener('touchmove', e => {
             if (d0 && e.touches.length === 2 && dist(e.touches) < d0 * 0.6) {

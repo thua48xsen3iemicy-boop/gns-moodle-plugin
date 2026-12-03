@@ -2373,6 +2373,28 @@ body.gns3lab-fullscreen {
     outline: 1px solid var(--accent);
     outline-offset: -1px;
 }
+.gns3lab-student .dive .termview.vncview {
+    padding: 0;
+    touch-action: none;
+}
+.gns3lab-student .dive .vncscreen {
+    inset: var(--vnc-top, 0) auto auto var(--vnc-left, 0);
+    width: var(--vnc-extent, 100%);
+    height: var(--vnc-extent, 100%);
+}
+.gns3lab-student .vnc-keyboard-input {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    font-size: 16px;
+    resize: none;
+    pointer-events: none;
+}
 .gns3lab-student .vncnote {
     position: absolute;
     inset: 0;
@@ -2385,8 +2407,7 @@ body.gns3lab-fullscreen {
     font: 13px var(--display);
     pointer-events: none;
 }
-/* the tab at the right edge of a screen and its menu (Ctrl+Alt+Del, full screen): nothing else lies over the picture,
-   and the top edge, where desktops keep their panel, stays free */
+/* The screen controls sit at the right edge, leaving the guest's top panel clear. */
 .gns3lab-student .vnctools {
     position: absolute;
     top: 50%;
@@ -2505,6 +2526,24 @@ body.gns3lab-fullscreen {
     stroke-width: 1.6;
     stroke-linecap: round;
     stroke-linejoin: round;
+}
+.gns3lab-student .vnc-keyboard-toggle {
+    display: none;
+}
+.gns3lab-student.mob .vnc-keyboard-toggle {
+    position: absolute;
+    right: max(8px, env(safe-area-inset-right, 0px));
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+}
+.gns3lab-student .vnc-keyboard-toggle[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-ink);
 }
 /* the bar under a terminal: snippets menu, pinned snippets, font size */
 .gns3lab-student .tbar {
