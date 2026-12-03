@@ -120,18 +120,19 @@ export const bindScreenZoom = (viewport, screen) => {
     // noVNC derives its own gesture events from touch. Keep its taps and one-finger drags, but consume pinch and
     // two-finger movement used for local zoom/pan before noVNC can turn them into guest wheel events.
     let localDrag = false;
+    const handleGesture = event => {
+        if (!viewport.closest('.dive')) {
+            return;
+        }
+        if (event.detail.type === 'twodrag' && event.type === 'gesturestart') {
+            localDrag = start && (start.scale > 1 || scale > 1);
+        }
+        if (event.detail.type === 'pinch' || (event.detail.type === 'twodrag' && localDrag)) {
+            event.stopPropagation();
+        }
+    };
     for (const type of ['gesturestart', 'gesturemove', 'gestureend']) {
-        screen.addEventListener(type, event => {
-            if (!viewport.closest('.dive')) {
-                return;
-            }
-            if (event.detail.type === 'twodrag' && type === 'gesturestart') {
-                localDrag = start && (start.scale > 1 || scale > 1);
-            }
-            if (event.detail.type === 'pinch' || (event.detail.type === 'twodrag' && localDrag)) {
-                event.stopPropagation();
-            }
-        }, true);
+        screen.addEventListener(type, handleGesture, true);
     }
 };
 
