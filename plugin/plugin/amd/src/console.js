@@ -61,6 +61,44 @@ const MAX_FRAME = 4096;
 // eslint-disable-next-line no-control-regex -- Terminal replies are framed with ESC.
 const TERMINAL_REPLY = /^(?:\x1b\[\??[0-9]+;[0-9]+R|\x1bP[01]\$r[ -~]*\x1b\\)$/;
 
+// systemd's serial viewport measurement (terminal_get_size_by_cursor_position). By the time buffered output
+// reaches the browser, getty may already be reading the username. The slot sets the tty size separately.
+const SERIAL_SIZE_PROBE = new TextEncoder().encode('\x1b[6n\x1b[32766;32766H\x1b[6n');
+const PROBE_WAIT = 25; // ms to distinguish a fragmented probe from an ordinary cursor query.
+
+/**
+ * Writes guest output without the serial size probe, preserving raw UTF-8 and other terminal sequences.
+ *
+ * @param {Uint8Array} data Bytes to inspect.
+ * @param {Function} write Writes the bytes to xterm.
+ * @param {boolean} keepPartial Keep a possible probe prefix for the next frame.
+ * @returns {Uint8Array|null} The unconsumed prefix, if any.
+ */
+function writeWithoutSizeProbe(data, write, keepPartial) {
+    let from = 0;
+    for (let i = data.indexOf(0x1b); i !== -1; i = data.indexOf(0x1b, i + 1)) {
+        const length = Math.min(SERIAL_SIZE_PROBE.length, data.length - i);
+        if (!SERIAL_SIZE_PROBE.subarray(0, length).every((byte, offset) => data[i + offset] === byte)) {
+            continue;
+        }
+        if (length < SERIAL_SIZE_PROBE.length && !keepPartial) {
+            break;
+        }
+        if (i > from) {
+            write(data.subarray(from, i));
+        }
+        if (length < SERIAL_SIZE_PROBE.length) {
+            return data.slice(i);
+        }
+        from = i + length;
+        i = from - 1;
+    }
+    if (from < data.length) {
+        write(data.subarray(from));
+    }
+    return null;
+}
+
 /** Node types that run Cisco IOS: long pastes go to them line by line. */
 export const CISCO_TYPES = ['iou', 'dynamips'];
 
@@ -290,6 +328,14 @@ export class ConsoleConnection {
             return;
         }
         let nextIsHistory = false;
+        let probeTail = null, probeTimer;
+        const flushProbeTail = () => {
+            clearTimeout(probeTimer);
+            if (probeTail && ws === this.ws) {
+                this.term.write(probeTail);
+            }
+            probeTail = null;
+        };
         ws.binaryType = 'arraybuffer';
         ws.onopen = () => this.opened(ws);
         ws.onmessage = event => {
@@ -311,15 +357,29 @@ export class ConsoleConnection {
                 this.flushConnectedNote();
             }
             this.blank = false;
-            const data = typeof event.data === 'string' ? event.data : new Uint8Array(event.data);
+            let data = typeof event.data === 'string' ? this.encoder.encode(event.data) : new Uint8Array(event.data);
             if (nextIsHistory) {
                 nextIsHistory = false;
+                flushProbeTail();
                 this.writeHistory(ws, data);
             } else {
-                this.term.write(data);
+                clearTimeout(probeTimer);
+                if (probeTail) {
+                    const combined = new Uint8Array(probeTail.length + data.length);
+                    combined.set(probeTail);
+                    combined.set(data, probeTail.length);
+                    data = combined;
+                }
+                probeTail = writeWithoutSizeProbe(data, bytes => this.term.write(bytes), true);
+                if (probeTail) {
+                    probeTimer = setTimeout(flushProbeTail, PROBE_WAIT);
+                }
             }
         };
-        ws.onclose = event => this.closed(ws, event);
+        ws.onclose = event => {
+            flushProbeTail();
+            this.closed(ws, event);
+        };
         this.ws = ws;
     }
 
@@ -333,10 +393,8 @@ export class ConsoleConnection {
     writeHistory(ws, data) {
         this.replay = ws;
         this.term.options.disableStdin = true;
-        const replay = new Uint8Array(data.length + 1);
-        replay.set(data);
-        replay[data.length] = 0x18;
-        this.term.write(replay, () => {
+        writeWithoutSizeProbe(data, bytes => this.term.write(bytes), false);
+        this.term.write(Uint8Array.of(0x18), () => {
             if (this.replay === ws) {
                 this.replay = null;
                 this.term.options.disableStdin = this.readonly;

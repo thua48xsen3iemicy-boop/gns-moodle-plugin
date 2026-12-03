@@ -62,7 +62,9 @@ async function main() {
         await page.routeWebSocket('**/gw/console/**', ws => {
             socket = ws;
             ws.onMessage(frame => { if (typeof frame === 'string') frames.push(frame); });
-            ws.send(Buffer.from('debian:~$ '));
+            // A size probe buffered on the serial connection can arrive with the first login prompt.
+            ws.send(Buffer.from('\x1b[6n\x1b[32766;32766H'));
+            ws.send(Buffer.from('\x1b[6nDebian login: '));
         });
         await page.goto(`${base}/index.en.html?fast${process.argv.includes('--min') ? '&min' : ''}`);
         const cdp = await openTerminal(page, context);
@@ -77,6 +79,11 @@ async function main() {
             assert.deepEqual(frames.slice(from), expected);
         };
 
+        await output.filter({hasText: 'Debian login:'}).waitFor();
+        await page.keyboard.press('Enter');
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert.deepEqual(frames, ['\r']);
+        socket.send(Buffer.from('\r\ndebian:~$ '));
         await output.filter({hasText: 'debian:'}).waitFor();
         await exactly(['\x1b[A'], () => arrow('↑').tap());
         await exactly(['\x1b[B'], () => arrow('↓').evaluate(button => {
