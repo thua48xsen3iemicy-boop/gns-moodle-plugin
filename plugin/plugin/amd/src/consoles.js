@@ -608,6 +608,7 @@ class Con {
         this.term.loadAddon(this.fit);
         this.term.open(this.viewport);
         this.addKeyHandler();
+        if (!o.readonly && matchMedia('(pointer: coarse)').matches) this.bindMobileInput();
         this.blockPaste();
         this.addPortLinks();
         this.term.onWriteParsed(() => this.output());
@@ -634,6 +635,73 @@ class Con {
         });
         this.term.write(note(o.s('consoleconnecting')));
         this.conn.connect();
+    }
+
+    /** Keep edits from a software keyboard on the same input path as physical keys. */
+    bindMobileInput() {
+        const {term, viewport} = this, field = term.textarea;
+        let composing = false, compositionEnd, nativeEdit = false;
+        // An empty textarea has nothing for some keyboards to delete, even when there is text on the guest's line.
+        const keepEditable = () => {
+            if (!composing && !field.value) {
+                field.value = '\u200b';
+                field.setSelectionRange(1, 1);
+            }
+        };
+        this.resetMobileInput = () => {
+            if (composing) return;
+            nativeEdit = false;
+            field.value = '';
+            keepEditable();
+        };
+        field.addEventListener('focus', keepEditable);
+        field.addEventListener('blur', () => { nativeEdit = false; });
+        term.onKey(keepEditable); // xterm clears its textarea on Enter and Ctrl+C.
+        field.addEventListener('compositionstart', () => {
+            clearTimeout(compositionEnd);
+            composing = true;
+            nativeEdit = false;
+        });
+        field.addEventListener('compositionend', () => {
+            // xterm commits the composing text in a timer. Leave the textarea intact until that commit runs.
+            compositionEnd = setTimeout(() => { composing = false; });
+        });
+        viewport.addEventListener('keydown', event => {
+            if (event.target !== field) return;
+            nativeEdit = !composing && !event.isComposing && event.keyCode === 229;
+            // A 229 keydown can be followed by plain insertText, with no composition or keypress. Seeing both causes
+            // xterm 5.5 to ignore the input event and guess the inserted text from the textarea instead.
+            if (nativeEdit) event.stopPropagation();
+        }, true);
+        const specialEdit = event => {
+            if (event.target !== field || composing || event.isComposing) return;
+            if (event.type === 'beforeinput' && !event.cancelable) return; // Handle it on input if it cannot be canceled.
+            let key;
+            if (event.inputType === 'deleteContentBackward') {
+                key = '\x7f';
+            } else if (nativeEdit && (event.inputType === 'insertLineBreak' || event.inputType === 'insertParagraph')) {
+                key = '\r';
+            } else {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            nativeEdit = false;
+            term.input(key, true);
+            keepEditable();
+        };
+        viewport.addEventListener('beforeinput', specialEdit, true);
+        viewport.addEventListener('input', event => {
+            if (event.target !== field || composing || event.isComposing) return;
+            if (nativeEdit && event.inputType === 'insertText' && event.data) {
+                event.stopPropagation();
+                term.input(event.data, true);
+                this.resetMobileInput();
+            }
+            specialEdit(event);
+            nativeEdit = false;
+            keepEditable();
+        }, true);
     }
 
     /**
@@ -1831,14 +1899,31 @@ export class Consoles {
                 b.setAttribute('aria-pressed', 'false');
                 this.ctrlButton = b;
             }
-            b.addEventListener('pointerdown', e => e.preventDefault());
-            b.addEventListener('click', () => {
+            let focusedInput;
+            b.addEventListener('pointerdown', e => {
+                const field = this.cons.get(this.active)?.term?.textarea;
+                focusedInput = field === document.activeElement ? field : null;
+                e.preventDefault();
+            });
+            b.addEventListener('click', e => {
+                const c = this.cons.get(this.active);
+                const field = c?.term?.textarea;
+                if (e.detail && field && field === focusedInput && document.activeElement !== field) {
+                    field.focus({preventScroll: true});
+                }
+                focusedInput = null;
                 if (key.ctrl) {
                     this.setCtrl(!this.ctrl);
                     return;
                 }
-                const c = this.cons.get(this.active);
-                if (c) c.send(key.seq);
+                if (!c) return;
+                if (key.cursor) {
+                    c.resetMobileInput?.();
+                    const prefix = c.term?.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[';
+                    c.send(prefix + key.cursor);
+                } else {
+                    c.send(key.seq);
+                }
             });
         });
     }
