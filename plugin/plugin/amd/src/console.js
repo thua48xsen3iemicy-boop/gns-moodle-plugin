@@ -57,6 +57,10 @@ const PASTE_MIN = 64;
  */
 const MAX_FRAME = 4096;
 
+/** Automatic replies that the slot admits only while a corresponding live query is still pending. */
+// eslint-disable-next-line no-control-regex -- Terminal replies are framed with ESC.
+const TERMINAL_REPLY = /^(?:\x1b\[\??[0-9]+;[0-9]+R|\x1bP[01]\$r[ -~]*\x1b\\)$/;
+
 /** Node types that run Cisco IOS: long pastes go to them line by line. */
 export const CISCO_TYPES = ['iou', 'dynamips'];
 
@@ -185,15 +189,45 @@ export class ConsoleConnection {
         this.noteTimer = null;
         this.pendingNote = null;
         this.encoder = new TextEncoder();
+        this.terminalControl = false;
+        this.terminalReply = false;
+        this.replay = null;
         this.disposables = [
             term.onData(data => {
+                if (this.terminalReply && TERMINAL_REPLY.test(data)) {
+                    this.terminalReply = false;
+                    if (!this.readonly && this.ws?.readyState === WebSocket.OPEN) {
+                        this.ws.send(this.encoder.encode(JSON.stringify({reply: data})));
+                    }
+                    return;
+                }
                 const input = transform(data);
                 if (input) {
                     this.send(input);
                 }
             }),
             term.onResize(() => this.sendSize()),
+            term.parser.registerCsiHandler({final: 'n'}, params => this.captureReply(params[0] === 6)),
+            term.parser.registerCsiHandler({prefix: '?', final: 'n'}, params => this.captureReply(params[0] === 6)),
+            term.parser.registerDcsHandler({intermediates: '$', final: 'q'}, () => this.captureReply(true)),
         ];
+    }
+
+    /**
+     * Note the built-in parser's synchronous reply. A keyboard sequence can have the same bytes as a cursor report.
+     * Returning false gives the query to xterm's own handler. The marker also expires if it produces no data.
+     *
+     * @param {boolean} query whether this is one of the supported queries
+     * @returns {boolean} false lets xterm handle the query
+     */
+    captureReply(query) {
+        if (query && this.terminalControl) {
+            this.terminalReply = true;
+            queueMicrotask(() => {
+                this.terminalReply = false;
+            });
+        }
+        return false;
     }
 
     /**
@@ -240,12 +274,13 @@ export class ConsoleConnection {
             return;
         }
         this.readonly = ticket.readonly;
-        this.term.options.disableStdin = ticket.readonly;
+        this.terminalControl = false;
+        this.term.options.disableStdin = this.readonly || this.replay !== null;
         let ws;
         try {
             // The gateway and the slot replay the tail of the output to a new terminal (CONTRACTS.md §6.2); a terminal
             // that already shows output does not ask, or the output would be doubled.
-            ws = new WebSocket(consoleUrl(ticket, this.nodeId, this.line) + (this.blank ? '&history=1' : ''));
+            ws = new WebSocket(consoleUrl(ticket, this.nodeId, this.line) + '&terminal=2' + (this.blank ? '&history=1' : ''));
         } catch (error) {
             // A ws:// gateway on an https page or a malformed URL: the browser refuses at once, no close event follows.
             // Without this the console would stay "connecting" for good.
@@ -253,10 +288,19 @@ export class ConsoleConnection {
             this.setState('failed');
             return;
         }
+        let nextIsHistory = false;
         ws.binaryType = 'arraybuffer';
         ws.onopen = () => this.opened(ws);
         ws.onmessage = event => {
             if (ws !== this.ws) {
+                return;
+            }
+            if (event.data === 'terminal-2') {
+                this.terminalControl = true;
+                return;
+            }
+            if (this.terminalControl && event.data === 'history') {
+                nextIsHistory = true;
                 return;
             }
             if (!this.gotData) {
@@ -266,10 +310,37 @@ export class ConsoleConnection {
                 this.flushConnectedNote();
             }
             this.blank = false;
-            this.term.write(typeof event.data === 'string' ? event.data : new Uint8Array(event.data));
+            const data = typeof event.data === 'string' ? event.data : new Uint8Array(event.data);
+            if (nextIsHistory) {
+                nextIsHistory = false;
+                this.writeHistory(ws, data);
+            } else {
+                this.term.write(data);
+            }
         };
         ws.onclose = event => this.closed(ws, event);
         this.ws = ws;
+    }
+
+    /**
+     * Render the replay silently, with a CAN byte to terminate any escape sequence crossing into live output.
+     * The write callback runs before xterm parses the next queued chunk.
+     *
+     * @param {WebSocket} ws the socket that sent the replay
+     * @param {Uint8Array} data the saved output
+     */
+    writeHistory(ws, data) {
+        this.replay = ws;
+        this.term.options.disableStdin = true;
+        const replay = new Uint8Array(data.length + 1);
+        replay.set(data);
+        replay[data.length] = 0x18;
+        this.term.write(replay, () => {
+            if (this.replay === ws) {
+                this.replay = null;
+                this.term.options.disableStdin = this.readonly;
+            }
+        });
     }
 
     /**
