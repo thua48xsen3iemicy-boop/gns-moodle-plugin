@@ -63,24 +63,20 @@ if ($action === 'wipe') {
     } catch (\moodle_exception $e) {
         redirect($PAGE->url, $e->getMessage(), null, \core\output\notification::NOTIFY_WARNING);
     }
-    if (!optional_param('confirm', 0, PARAM_BOOL)) {
-        $continue = new \core\url($PAGE->url, ['action' => 'wipe', 'confirm' => 1, 'sesskey' => sesskey()]);
-        echo $OUTPUT->header();
-        echo $OUTPUT->confirm(get_string('wipeconfirm', 'gns3lab'), $continue, $PAGE->url);
-        echo $OUTPUT->footer();
-        exit;
+    $submitted = data_submitted();
+    if (clean_param($submitted->confirm ?? 0, PARAM_BOOL)) {
+        require_sesskey();
+        try {
+            $result = \mod_gns3lab\local\purges::wipe($instance, (int) $USER->id, $client);
+        } catch (\mod_gns3lab\local\manager_exception $e) {
+            redirect($PAGE->url, get_string('wipefailed', 'gns3lab', $e->remotecode), null,
+                \core\output\notification::NOTIFY_ERROR);
+        } catch (\moodle_exception $e) {
+            redirect($PAGE->url, $e->getMessage(), null, \core\output\notification::NOTIFY_WARNING);
+        }
+        $message = !$result->workspaces ? 'wipenothing' : ($result->pending ? 'wipepending' : 'wipedone');
+        redirect($PAGE->url, get_string($message, 'gns3lab'), null, \core\output\notification::NOTIFY_SUCCESS);
     }
-    require_sesskey();
-    try {
-        $result = \mod_gns3lab\local\purges::wipe($instance, (int) $USER->id, $client);
-    } catch (\mod_gns3lab\local\manager_exception $e) {
-        redirect($PAGE->url, get_string('wipefailed', 'gns3lab', $e->remotecode), null,
-            \core\output\notification::NOTIFY_ERROR);
-    } catch (\moodle_exception $e) {
-        redirect($PAGE->url, $e->getMessage(), null, \core\output\notification::NOTIFY_WARNING);
-    }
-    $message = !$result->workspaces ? 'wipenothing' : ($result->pending ? 'wipepending' : 'wipedone');
-    redirect($PAGE->url, get_string($message, 'gns3lab'), null, \core\output\notification::NOTIFY_SUCCESS);
 }
 
 $overview = new \mod_gns3lab\output\overview($cm, $instance);
@@ -89,5 +85,18 @@ $PAGE->activityheader->set_description('');
 
 echo $OUTPUT->header();
 echo \mod_gns3lab\local\maintenance::notification();
-echo $OUTPUT->render_from_template('mod_gns3lab/overview', $overview->export_for_template($OUTPUT));
+$data = $overview->export_for_template($OUTPUT);
+if ($action === 'wipe') {
+    $confirmbutton = new \core\output\single_button(
+        new \core\url($PAGE->url, ['action' => 'wipe', 'confirm' => 1]),
+        get_string('wipe', 'gns3lab'),
+        'post',
+        \core\output\single_button::BUTTON_DANGER,
+    );
+    $data['wipeconfirmation'] = [
+        'cancelurl' => $PAGE->url->out(false),
+        'confirmbutton' => $confirmbutton->export_for_template($OUTPUT),
+    ];
+}
+echo $OUTPUT->render_from_template('mod_gns3lab/overview', $data);
 echo $OUTPUT->footer();
