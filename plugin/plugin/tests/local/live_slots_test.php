@@ -133,4 +133,44 @@ final class live_slots_test extends \advanced_testcase {
         $this->expectException(manager_exception::class);
         $this->client->list_live_sessions();
     }
+
+    public function test_history_shows_current_cohort_and_launch_ip(): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/cohort/lib.php');
+        $student = $this->getDataGenerator()->create_user(['username' => 'ivanov']);
+        $cohort = $this->getDataGenerator()->create_cohort(['name' => 'Networking', 'idnumber' => 'NET-101']);
+        cohort_add_member($cohort->id, $student->id);
+        $this->fake->on('GET', '/api/v1/slot-history', 200, [
+            'total' => 1,
+            'sessions' => [self::session(['user_id' => (int) $student->id, 'launch_ip' => '2001:db8::42'])],
+        ]);
+        $report = live_slots::history($this->client, 0);
+        $row = $report['rows'][0];
+        $this->assertSame(1, $report['total']);
+        $this->assertSame('ivanov', $row['username']);
+        $this->assertSame('2001:db8::42', $row['ip']);
+        $this->assertSame(9012, $row['slot']);
+        $this->assertSame([['name' => 'Networking', 'idnumber' => 'NET-101']], $row['cohorts']);
+    }
+
+    public function test_directories_resolve_login_and_keep_unmatched_catalogs(): void {
+        $student = $this->getDataGenerator()->create_user(['username' => 'ivanov']);
+        $directory = 'main-' . $student->id;
+        $this->fake->on('GET', '/api/v1/student-directories', 200, ['directories' => [
+            ['student_key' => $directory, 'user_id' => (int) $student->id],
+            ['student_key' => 'main-999999', 'user_id' => 999999],
+        ]]);
+        $all = live_slots::directories($this->client, 0, '');
+        $this->assertSame(2, $all['total']);
+        $this->assertSame('', $all['rows'][1]['username']);
+        $this->assertSame('main-999999', $all['rows'][1]['directory']);
+
+        $login = live_slots::directories($this->client, 0, 'IVANOV');
+        $this->assertSame(1, $login['total']);
+        $this->assertSame($directory, $login['rows'][0]['directory']);
+
+        $key = live_slots::directories($this->client, 0, strtoupper($directory));
+        $this->assertSame(1, $key['total']);
+        $this->assertSame('ivanov', $key['rows'][0]['username']);
+    }
 }

@@ -373,6 +373,9 @@ class manager_client {
         if ($maxduration > 0 && in_array('max_duration', $info->options, true)) {
             $body['options'] = ['max_duration' => $maxduration];
         }
+        if (in_array('slot-history', $info->features, true) && ($ip = self::launch_ip()) !== null) {
+            $body['launch_ip'] = $ip;
+        }
         if ($checks !== null && in_array('activity-checks', $info->features, true)) {
             $body['checks'] = checks::for_manager($checks);
         }
@@ -417,10 +420,24 @@ class manager_client {
      * @return \stdClass the session
      */
     public function create_authoring_session(int $userid, int $labid, array $definition): \stdClass {
-        return $this->expect_session($this->request('POST', '/api/v1/sessions', [
+        $body = [
             'user_id' => $userid, 'library_lab_id' => $labid, 'lab' => lab_definition::for_manager($definition),
             'options' => ['mode' => 'authoring'],
-        ]));
+        ];
+        if ($this->has_feature('slot-history') && ($ip = self::launch_ip()) !== null) {
+            $body['launch_ip'] = $ip;
+        }
+        return $this->expect_session($this->request('POST', '/api/v1/sessions', $body));
+    }
+
+    /**
+     * Address of the current Moodle request, using the same proxy settings as Moodle's logs.
+     *
+     * @return string|null a usable IPv4 or IPv6 address
+     */
+    protected static function launch_ip(): ?string {
+        $ip = filter_var(getremoteaddr(''), FILTER_VALIDATE_IP);
+        return $ip === false ? null : $ip;
     }
 
     /**
@@ -498,6 +515,53 @@ class manager_client {
             }
         }
         return $data;
+    }
+
+    /**
+     * One page of slot launches for this site (CONTRACTS §2.14).
+     *
+     * @param int $limit page size
+     * @param int $offset number of rows to skip
+     * @return \stdClass the total and the sessions on this page
+     */
+    public function list_slot_history(int $limit, int $offset): \stdClass {
+        $data = $this->expect_object($this->request(
+            'GET',
+            '/api/v1/slot-history',
+            null,
+            ['limit' => $limit, 'offset' => $offset]
+        ));
+        if (!is_int($data->total ?? null) || $data->total < 0 || !is_array($data->sessions ?? null)) {
+            throw new manager_exception('badresponse', 200, 'Invalid slot history');
+        }
+        foreach ($data->sessions as $session) {
+            if (!$session instanceof \stdClass || !is_int($session->user_id ?? null) || !is_int($session->slot_vmid ?? null)
+                    || !is_string($session->session_id ?? null) || !is_string($session->status ?? null)
+                    || !is_string($session->started_at ?? null)) {
+                throw new manager_exception('badresponse', 200, 'Invalid slot history entry');
+            }
+        }
+        return $data;
+    }
+
+    /**
+     * Existing CephFS student directories in this site (CONTRACTS §2.14).
+     *
+     * @return \stdClass[] directory keys and Moodle user IDs
+     */
+    public function list_student_directories(): array {
+        $data = $this->expect_object($this->request('GET', '/api/v1/student-directories'));
+        if (!is_array($data->directories ?? null)) {
+            throw new manager_exception('badresponse', 200, 'Invalid student directory list');
+        }
+        foreach ($data->directories as $row) {
+            if (!$row instanceof \stdClass || !is_int($row->user_id ?? null) || $row->user_id <= 0
+                    || !is_string($row->student_key ?? null)
+                    || !preg_match('/^[a-z0-9][a-z0-9_-]{0,31}-' . $row->user_id . '$/D', $row->student_key)) {
+                throw new manager_exception('badresponse', 200, 'Invalid student directory');
+            }
+        }
+        return $data->directories;
     }
 
     /**

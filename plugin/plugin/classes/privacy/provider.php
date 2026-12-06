@@ -68,6 +68,7 @@ class provider implements
             'imagedescription' => 'privacy:metadata:gns3labmanager:imagedescription',
             'imagedisk' => 'privacy:metadata:gns3labmanager:imagedisk',
             'requestedby' => 'privacy:metadata:gns3labmanager:requestedby',
+            'launchip' => 'privacy:metadata:gns3labmanager:launchip',
         ], 'privacy:metadata:gns3labmanager');
         $collection->add_database_table('gns3lab_labs', [
             'name' => 'privacy:metadata:gns3lab_labs:name',

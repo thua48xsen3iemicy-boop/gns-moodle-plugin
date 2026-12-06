@@ -10,6 +10,7 @@
   с объектом conflict;
 - GET /sessions?user_id=&instance_id= — живая сессия или последняя завершённая, 404 — если не было;
   GET /sessions?instance_id= — список по одной записи на студента (для наблюдателя);
+  GET /slot-history и GET /student-directories — отчёты §2.14; список каталогов моделируется в памяти;
   GET /live-sessions — живые сессии сайта и счётчики слотов (MOCK_SLOTS, по умолчанию 8) для администратора (§2.13);
 - сессия идёт queued → starting → running за ~5 с, со stage и progress; stop — stopping → stopped за ~2 с;
   options.max_duration задаёт expires_at; у failed-сессии error {"code", "retryable"};
@@ -120,6 +121,7 @@ maintenance у сессий, пока режим не off; POST /sessions — 50
 """
 import asyncio
 import hashlib
+from ipaddress import ip_address
 import json
 import logging
 import math
@@ -183,7 +185,7 @@ def check_fields(body, allowed, where=""):
             check_fields(value, allowed[key], f"{where}{key}.")
 
 
-SESSION_FIELDS = {"user_id": 1, "instance_id": 1, "library_lab_id": 1, "lab_ref": 1, "lab": 1, "course_id": 1, "checks": 1,
+SESSION_FIELDS = {"user_id": 1, "launch_ip": 1, "instance_id": 1, "library_lab_id": 1, "lab_ref": 1, "lab": 1, "course_id": 1, "checks": 1,
                   "options": {"max_duration": 1, "mode": 1}, "client": {"plugin_version": 1, "moodle_release": 1}}
 
 
@@ -611,6 +613,7 @@ class Session:
     def __init__(self, site, user_id, instance_id, lab_ref, course_id, max_duration, fail=None, lab_def=None):
         self.id = "s-" + secrets.token_hex(8)
         self.mode = None
+        self.launch_ip = None
         self.library_lab_id = None
         self.definition = None
         self.capture = None
@@ -681,6 +684,7 @@ class Manager:
         self.iso_ops = {}  # operation id -> {"sid", "source", "targets", "polls", "error"}
         self.iso_next_error = None
         self.shutdown_supported = True
+        self.student_directories: set[tuple[str, int]] = set()  # Site and user, modelling CephFS.
         self.workspaces: dict = {}  # (site, user, activity, lab) -> project number
         self.workspace_vars: dict = {}  # project number -> the values of the student drawn for it (CONTRACTS 2.6 vars)
         self.stopped_nodes: set[str] = set()
@@ -866,7 +870,7 @@ def site_of(request):
 
 async def info(request):
     site_of(request)
-    features = ["consoles", "observer", "images", "lab_definitions", "image_capture", "checks", "check-scripts", "check-script-needs", "forecast", "activity-checks", "purge", "maintenance", "random_ifnames", "extra_disks", "iso", "live-sessions", "console-activity", "lab_constructor", "lab-setup", "setup-iol-console", "setup-vars"] + (["resume"] if RESUME else [])
+    features = ["consoles", "observer", "images", "lab_definitions", "image_capture", "checks", "check-scripts", "check-script-needs", "forecast", "activity-checks", "purge", "maintenance", "random_ifnames", "extra_disks", "iso", "live-sessions", "slot-history", "student-directories", "console-activity", "lab_constructor", "lab-setup", "setup-iol-console", "setup-vars"] + (["resume"] if RESUME else [])
     return web.json_response({"schema": "gns3lab.info/1", "version": "0.14.0-mock",
                               "session_schemas": ["gns3lab.session/1"], "options": ["max_duration", "mode"],
                               "features": features, "lab_formats": [LAB_FORMAT, LAB_FORMAT_2], "limits": LIMITS})
@@ -971,11 +975,48 @@ async def live_sessions(request):
                               "sessions": bodies})
 
 
+async def slot_history(request):
+    site = site_of(request)
+    try:
+        limit = int(request.query.get("limit", 50))
+        offset = int(request.query.get("offset", 0))
+        if not (1 <= limit <= 100 and 0 <= offset <= 2**31 - 1):
+            raise ValueError()
+    except ValueError:
+        return error(400, "invalid_request", "Invalid history page")
+    now = time.time()
+    m: Manager = request.app["m"]
+    sessions = [s for s in m.sessions if s.site == site and s.started <= now
+                and (not s.fail or s.setup_debug) and (s.stop_requested is None or s.stop_requested >= s.started)]
+    sessions.sort(key=lambda s: (s.started, s.id), reverse=True)
+    return web.json_response({"total": len(sessions), "sessions": [
+        {"session_id": s.id, "user_id": s.user_id, "instance_id": None if s.mode else s.instance_id,
+         "course_id": s.course_id, "library_lab_id": s.library_lab_id, "lab_ref": s.lab_ref, "mode": s.mode,
+         "slot_vmid": 9000 + s.workspace % 1000, "started_at": iso(s.started), "launch_ip": s.launch_ip,
+         "status": s.state()[0], "stage": s.state()[1]}
+        for s in sessions[offset:offset + limit]
+    ]})
+
+
+async def student_directories(request):
+    site = site_of(request)
+    m: Manager = request.app["m"]
+    return web.json_response({"directories": [
+        {"student_key": f"main-{userid}", "user_id": userid}
+        for owner_site, userid in sorted(m.student_directories) if owner_site == site
+    ]})
+
+
 async def create_session(request):
     site = site_of(request)
     m: Manager = request.app["m"]
     try:
         body = await read_body(request, SESSION_FIELDS)
+        launch_ip = body.get("launch_ip")
+        if launch_ip is not None:
+            if not isinstance(launch_ip, str) or "%" in launch_ip:
+                raise ValueError("Invalid launch IP")
+            launch_ip = str(ip_address(launch_ip))
         mode = (body.get('options') or {}).get('mode')
         if mode not in (None, 'authoring'):
             raise ValueError('Unknown mode')
@@ -1022,6 +1063,7 @@ async def create_session(request):
     max_duration = min(int(requested or 240), 240) if authoring else (min(int(requested), MAX_DURATION_LIMIT) if requested else DEFAULT_MAX_DURATION)
     s = Session(site, user_id, instance_id, lab_ref, body.get("course_id"), max_duration, m.fail_next, lab_def)
     s.mode = 'authoring' if authoring else None
+    s.launch_ip = launch_ip
     s.library_lab_id = library
     s.definition = body.get('lab')
     if body.get("checks") is not None:
@@ -1051,6 +1093,8 @@ async def create_session(request):
     for node in m.labs[s.key]['doc']['topology']['nodes']:
         m.stopped_nodes.discard(node['node_id'])
     m.sessions.append(s)
+    if not authoring:
+        m.student_directories.add((site, user_id))
     log.info("session %s: user %s, activity %s, lab %s, %s min, client %s", s.id, user_id, instance_id, s.key,
              max_duration, body.get("client"))
     return web.json_response(m.present(s), status=201)
@@ -2126,6 +2170,8 @@ def make_apps():
     api.router.add_get("/api/v1/labs/{ref}/topology", lab_topology)
     api.router.add_get("/api/v1/sessions", find_session)
     api.router.add_get("/api/v1/live-sessions", live_sessions)
+    api.router.add_get("/api/v1/slot-history", slot_history)
+    api.router.add_get("/api/v1/student-directories", student_directories)
     api.router.add_post("/api/v1/sessions", create_session)
     api.router.add_get("/api/v1/sessions/{sid}", get_session)
     api.router.add_post("/api/v1/sessions/{sid}/stop", stop_session)
