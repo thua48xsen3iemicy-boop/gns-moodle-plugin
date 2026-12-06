@@ -577,7 +577,7 @@ def test_capabilities_report_the_start_budget(env, monkeypatch):
     assert body == {"version": agent.app.version, "start_budget_seconds": 120 + 60 + 3 * 90,
                     "guest_action_timeout_seconds": 90, "images_capture": False,
                     "capture_timeout_seconds": agent.CAPTURE_TIMEOUT, "projects_delete": True,
-                    "image_revisions": agent.IMAGES_DIR is not None}
+                    "image_revisions": agent.IMAGES_DIR is not None, "student_directories": True}
     assert calls == []
 
 
@@ -684,3 +684,22 @@ def test_retired_file_checks_backing_names_projects_hash_and_retry(env, monkeypa
     for _ in range(2):
         assert client.post("/images/retired-file", json={**body, "remove": True}).json() == {"state": "removed"}
     assert not target.exists() and not sidecar.exists()
+
+
+def test_student_directories_lists_only_real_directories_of_the_site(env):
+    client, calls, _, _, ceph = env
+    students = ceph / agent.STUDENTS_DIR
+    for name in ("main-4", "main-27", "main-2-8", "other-3", "placeholder", "main-04", "main-9223372036854775808"):
+        (students / name).mkdir()
+    (students / "main-9").symlink_to(students / "main-4", target_is_directory=True)
+    (students / "main-10").touch()
+    response = client.get("/student-directories/main")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"student_keys": ["main-27", "main-4"]}
+    assert client.get("/student-directories/main-2").json() == {"student_keys": ["main-2-8"]}
+    assert not any(args[0] == agent.PCT for args in calls)
+
+    students.chmod(0o777)
+    response = client.get("/student-directories/main")
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "SOURCE_UNSAFE"
