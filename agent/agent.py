@@ -205,7 +205,7 @@ def require_fence(vmid, request):
 
 app = FastAPI(
     title="Lab Node Agent",
-    version="1.6.0",
+    version="1.7.0",
     docs_url=None, redoc_url=None, openapi_url=None,
 )
 
@@ -453,6 +453,7 @@ def capabilities():
         "capture_timeout_seconds": CAPTURE_TIMEOUT,
         "projects_delete": True,
         "student_directories": True,
+        "student_directory_sizes": True,
     }
 
 
@@ -542,23 +543,42 @@ def open_students_parent():
         os.close(fd)
 
 
+def student_directory_bytes(parent_fd: int, name: str, device: int) -> int | None:
+    """Read CephFS's recursive logical byte count without traversing the student's files."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        try:
+            if os.fstat(fd).st_dev != device:
+                return None
+            value = os.getxattr(fd, "ceph.dir.rbytes")
+        finally:
+            os.close(fd)
+    except OSError:
+        # Missing xattrs or an inaccessible directory must not look like zero bytes.
+        return None
+    if len(value) <= 19 and value.isdigit() and int(value) <= 2**63 - 1:
+        return int(value)
+    return None
+
+
 @app.get("/student-directories/{site_slug}")
 def student_directories(site_slug: Annotated[str, ApiPath(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")]):
-    """List this site's directory names without opening any student's files."""
+    """List this site's directories with their CephFS recursive byte counts."""
     prefix = f"{site_slug}-"
-    keys = []
+    sizes = {}
     try:
         with open_students_parent() as (_, fd), os.scandir(fd) as entries:
+            device = os.fstat(fd).st_dev
             for entry in entries:
                 if not entry.name.startswith(prefix):
                     continue
                 suffix = entry.name[len(prefix):]
                 if (re.fullmatch(r"[1-9][0-9]{0,18}", suffix) and int(suffix) <= 2**63 - 1
                         and entry.is_dir(follow_symlinks=False)):
-                    keys.append(entry.name)
+                    sizes[entry.name] = student_directory_bytes(fd, entry.name, device)
     except OSError as exc:
         raise api_error(503, "STORAGE_UNAVAILABLE", "Cannot list student directories") from exc
-    return {"student_keys": sorted(keys)}
+    return {"student_keys": sorted(sizes), "logical_bytes": sizes}
 
 
 @app.put("/students/{student_key}")
