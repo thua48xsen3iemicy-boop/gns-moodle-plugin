@@ -173,4 +173,69 @@ final class live_slots_test extends \advanced_testcase {
         $this->assertSame(1, $key['total']);
         $this->assertSame('ivanov', $key['rows'][0]['username']);
     }
+
+    public function test_reports_filter_by_cohort_and_sum_all_matching_directories(): void {
+        $generator = $this->getDataGenerator();
+        $student = $generator->create_user(['username' => 'cohort-student']);
+        $cohort = $generator->create_cohort();
+        cohort_add_member($cohort->id, $student->id);
+        $members = live_slots::cohort_users((int) $cohort->id);
+        $this->assertSame([(int) $student->id], $members);
+        $selected = array_filter(live_slots::cohort_options((int) $cohort->id), fn($option) => $option['selected']);
+        $this->assertSame((int) $cohort->id, array_values($selected)[0]['id']);
+
+        $this->fake->on('POST', '/api/v1/slot-history?limit=50&offset=50', 200, [
+            'total' => 51,
+            'sessions' => [self::session(['user_id' => (int) $student->id])],
+        ]);
+        $history = live_slots::history($this->client, 1, $members);
+        $this->assertSame(51, $history['total']);
+        [$request] = $this->fake->requests_to('POST', '/api/v1/slot-history');
+        $this->assertSame(['user_ids' => $members], $request['body']);
+
+        $directories = [];
+        for ($i = 0; $i < 51; $i++) {
+            $member = $generator->create_user();
+            cohort_add_member($cohort->id, $member->id);
+            $directories[] = ['student_key' => 'main-' . $member->id, 'user_id' => (int) $member->id,
+                'logical_bytes' => $i === 50 ? null : 1024];
+        }
+        $directories[] = ['student_key' => 'main-999999', 'user_id' => 999999, 'logical_bytes' => 1048576];
+        $this->fake->on('GET', '/api/v1/student-directories', 200, ['directories' => $directories]);
+        $report = live_slots::directories($this->client, 1, '', live_slots::cohort_users((int) $cohort->id));
+        $this->assertSame(51, $report['total']);
+        $this->assertSame(display_size(51200), $report['totalsize']);
+        $this->assertSame(1, $report['missingsizes']);
+        $this->assertCount(1, $report['rows']);
+        $this->assertNull($report['rows'][0]['size']);
+        $this->assertSame(0, live_slots::directories($this->client, 0, '', [])['total']);
+    }
+
+    public function test_history_uses_the_launched_lab_after_the_activity_changes(): void {
+        global $DB;
+
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $activity = $generator->create_module('gns3lab', ['course' => $course->id,
+            'name' => 'Routing activity', 'labref' => 'cisco-3x2']);
+        $hashes = [];
+        foreach (['Original lab', 'Replacement lab'] as $name) {
+            $labid = $DB->insert_record('gns3lab_labs', ['name' => $name, 'timecreated' => time(), 'timemodified' => time()]);
+            $hash = 'sha256:' . hash('sha256', $name);
+            $hashes[] = $hash;
+            $version = $DB->insert_record('gns3lab_lab_versions', ['labid' => $labid, 'definition' => '{}',
+                'version' => 1, 'status' => 'published', 'labdef' => $hash]);
+            $DB->set_field('gns3lab', 'labversionid', $version, ['id' => $activity->id]);
+        }
+
+        $this->fake->on('GET', '/api/v1/slot-history', 200, [
+            'total' => 1,
+            'sessions' => [self::session(['instance_id' => (int) $activity->id,
+                'lab_ref' => null, 'lab_def' => $hashes[0]])],
+        ]);
+        $row = live_slots::history($this->client, 0)['rows'][0];
+        $this->assertSame('Original lab', $row['lab']);
+        $this->assertSame('Routing activity', $row['activity']);
+        $this->assertStringContainsString('/mod/gns3lab/view.php?id=' . $activity->cmid, $row['activityurl']);
+    }
 }

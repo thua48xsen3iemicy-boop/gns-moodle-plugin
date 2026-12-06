@@ -22,7 +22,8 @@
     Context variables required for this template:
     * showhistory, showdirectories - which report is shown
     * rows, hasrows - report rows and whether there are any
-    * query, searchurl, reseturl - directory search state
+    * showfilter, view, cohortoptions, filtered, query, searchurl, reseturl - filter form state
+    * totalsize, missingsizes - sum of known filtered sizes and count of directories without size data
     * warning - message when the report is unavailable
     * paging - rendered Moodle paging bar
 
@@ -46,14 +47,32 @@
 <div class="alert alert-warning" role="alert">{{warning}}</div>
 {{/warning}}
 {{^warning}}
-    {{#showdirectories}}
+    {{#showfilter}}
     <form class="d-flex flex-wrap align-items-center gap-2 mb-3" method="get" action="{{searchurl}}">
-        <input type="hidden" name="view" value="directories">
-        <label for="gns3lab-directory-search">{{#str}}slotdirectoriessearch, mod_gns3lab{{/str}}</label>
-        <input class="form-control w-auto" id="gns3lab-directory-search" name="q" type="search" maxlength="100" value="{{query}}">
-        <button class="btn btn-primary" type="submit">{{#str}}search{{/str}}</button>
-        {{#query}}<a class="btn btn-outline-secondary" href="{{reseturl}}">{{#str}}slotdirectoriesreset, mod_gns3lab{{/str}}</a>{{/query}}
+        <input type="hidden" name="view" value="{{view}}">
+        <label for="gns3lab-cohort-filter">{{#str}}slotcohortfilter, mod_gns3lab{{/str}}</label>
+        <select class="form-select w-auto" name="cohort" id="gns3lab-cohort-filter">
+            <option value="0">{{#str}}slotcohortall, mod_gns3lab{{/str}}</option>
+            {{#cohortoptions}}
+                <option value="{{id}}" {{#selected}}selected{{/selected}}>{{name}}{{#idnumber}} · {{idnumber}}{{/idnumber}}</option>
+            {{/cohortoptions}}
+        </select>
+        {{#showdirectories}}
+            <label for="gns3lab-directory-search">{{#str}}slotdirectoriessearch, mod_gns3lab{{/str}}</label>
+            <input class="form-control w-auto" id="gns3lab-directory-search" name="q" type="search" maxlength="100" value="{{query}}">
+        {{/showdirectories}}
+        <button class="btn btn-primary" type="submit">{{#str}}slotreportsapply, mod_gns3lab{{/str}}</button>
+        {{#filtered}}<a class="btn btn-outline-secondary" href="{{reseturl}}">{{#str}}slotdirectoriesreset, mod_gns3lab{{/str}}</a>{{/filtered}}
     </form>
+    {{/showfilter}}
+    {{#showdirectories}}
+        {{#totalsize}}
+            {{^missingsizes}}<p>{{#str}}slotdirectoriestotalsize, mod_gns3lab, {{totalsize}}{{/str}}</p>{{/missingsizes}}
+            {{#missingsizes}}<p>{{#str}}slotdirectoriesknownsize, mod_gns3lab, {{totalsize}}{{/str}}</p>{{/missingsizes}}
+        {{/totalsize}}
+        {{#missingsizes}}
+            <p class="text-muted">{{#str}}slotdirectoriesmissingsizes, mod_gns3lab, {{missingsizes}}{{/str}}</p>
+        {{/missingsizes}}
     {{/showdirectories}}
     {{#hasrows}}
     <div class="table-responsive">
@@ -64,9 +83,11 @@
                 {{#showhistory}}<th scope="col">{{#str}}liveslotsslot, mod_gns3lab{{/str}}</th>{{/showhistory}}
                 {{#showdirectories}}<th scope="col">{{#str}}slotdirectory, mod_gns3lab{{/str}}</th>{{/showdirectories}}
                 <th scope="col">{{#str}}user{{/str}}</th>
+                {{#showdirectories}}<th scope="col">{{#str}}slotdirectorysize, mod_gns3lab{{/str}}</th>{{/showdirectories}}
                 {{#showhistory}}
                 <th scope="col">{{#str}}slothistoryip, mod_gns3lab{{/str}}</th>
                 <th scope="col">{{#str}}slothistorycohorts, mod_gns3lab{{/str}}</th>
+                <th scope="col">{{#str}}slothistorylab, mod_gns3lab{{/str}}</th>
                 <th scope="col">{{#str}}liveslotsactivity, mod_gns3lab{{/str}}</th>
                 {{/showhistory}}
             </tr>
@@ -81,6 +102,7 @@
                     {{^profileurl}}{{fullname}}{{/profileurl}}
                     <div class="small text-muted">{{#username}}<code>{{username}}</code> · {{/username}}ID {{userid}}</div>
                 </td>
+                {{#showdirectories}}<td class="text-nowrap">{{#size}}{{size}}{{/size}}{{^size}}—{{/size}}</td>{{/showdirectories}}
                 {{#showhistory}}
                 <td>{{#ip}}<code>{{ip}}</code>{{/ip}}{{^ip}}—{{/ip}}</td>
                 <td>
@@ -91,6 +113,7 @@
                     {{/hascohorts}}
                     {{^hascohorts}}—{{/hascohorts}}
                 </td>
+                <td class="text-break">{{#lab}}{{lab}}{{/lab}}{{^lab}}—{{/lab}}</td>
                 <td>
                     {{#activityurl}}<a href="{{activityurl}}">{{activity}}</a>{{/activityurl}}
                     {{^activityurl}}{{activity}}{{/activityurl}}
@@ -104,10 +127,13 @@
     </div>
     {{/hasrows}}
     {{^hasrows}}
-        {{#showhistory}}<p>{{#str}}slothistoryempty, mod_gns3lab{{/str}}</p>{{/showhistory}}
+        {{#showhistory}}
+            {{#filtered}}<p>{{#str}}slothistorynomatch, mod_gns3lab{{/str}}</p>{{/filtered}}
+            {{^filtered}}<p>{{#str}}slothistoryempty, mod_gns3lab{{/str}}</p>{{/filtered}}
+        {{/showhistory}}
         {{#showdirectories}}
-            {{#query}}<p>{{#str}}slotdirectoriesnomatch, mod_gns3lab{{/str}}</p>{{/query}}
-            {{^query}}<p>{{#str}}slotdirectoriesempty, mod_gns3lab{{/str}}</p>{{/query}}
+            {{#filtered}}<p>{{#str}}slotdirectoriesnomatch, mod_gns3lab{{/str}}</p>{{/filtered}}
+            {{^filtered}}<p>{{#str}}slotdirectoriesempty, mod_gns3lab{{/str}}</p>{{/filtered}}
         {{/showdirectories}}
     {{/hasrows}}
     {{{paging}}}

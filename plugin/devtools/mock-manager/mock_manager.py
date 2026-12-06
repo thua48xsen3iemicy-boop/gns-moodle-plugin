@@ -870,7 +870,7 @@ def site_of(request):
 
 async def info(request):
     site_of(request)
-    features = ["consoles", "observer", "images", "lab_definitions", "image_capture", "checks", "check-scripts", "check-script-needs", "forecast", "activity-checks", "purge", "maintenance", "random_ifnames", "extra_disks", "iso", "live-sessions", "slot-history", "student-directories", "console-activity", "lab_constructor", "lab-setup", "setup-iol-console", "setup-vars"] + (["resume"] if RESUME else [])
+    features = ["consoles", "observer", "images", "lab_definitions", "image_capture", "checks", "check-scripts", "check-script-needs", "forecast", "activity-checks", "purge", "maintenance", "random_ifnames", "extra_disks", "iso", "live-sessions", "slot-history", "student-directories", "slot-history-users", "console-activity", "lab_constructor", "lab-setup", "setup-iol-console", "setup-vars"] + (["resume"] if RESUME else [])
     return web.json_response({"schema": "gns3lab.info/1", "version": "0.14.0-mock",
                               "session_schemas": ["gns3lab.session/1"], "options": ["max_duration", "mode"],
                               "features": features, "lab_formats": [LAB_FORMAT, LAB_FORMAT_2], "limits": LIMITS})
@@ -982,16 +982,25 @@ async def slot_history(request):
         offset = int(request.query.get("offset", 0))
         if not (1 <= limit <= 100 and 0 <= offset <= 2**31 - 1):
             raise ValueError()
-    except ValueError:
-        return error(400, "invalid_request", "Invalid history page")
+        users = None
+        if request.method == "POST":
+            body = await read_body(request, {"user_ids": 1})
+            user_ids = body.get("user_ids")
+            if not isinstance(user_ids, list) or len(user_ids) > 100000 or any(
+                type(user_id) is not int or not 1 <= user_id <= 2**63 - 1 for user_id in user_ids
+            ):
+                raise ValueError()
+            users = set(user_ids)
+    except (Unsupported, ValueError):
+        return error(400, "invalid_request", "Invalid history page or user IDs")
     now = time.time()
     m: Manager = request.app["m"]
-    sessions = [s for s in m.sessions if s.site == site and s.started <= now
+    sessions = [s for s in m.sessions if s.site == site and (users is None or s.user_id in users) and s.started <= now
                 and (not s.fail or s.setup_debug) and (s.stop_requested is None or s.stop_requested >= s.started)]
     sessions.sort(key=lambda s: (s.started, s.id), reverse=True)
     return web.json_response({"total": len(sessions), "sessions": [
         {"session_id": s.id, "user_id": s.user_id, "instance_id": None if s.mode else s.instance_id,
-         "course_id": s.course_id, "library_lab_id": s.library_lab_id, "lab_ref": s.lab_ref, "mode": s.mode,
+         "course_id": s.course_id, "library_lab_id": s.library_lab_id, "lab_ref": s.lab_ref, "lab_def": s.lab_def, "mode": s.mode,
          "slot_vmid": 9000 + s.workspace % 1000, "started_at": iso(s.started), "launch_ip": s.launch_ip,
          "status": s.state()[0], "stage": s.state()[1]}
         for s in sessions[offset:offset + limit]
@@ -1002,7 +1011,7 @@ async def student_directories(request):
     site = site_of(request)
     m: Manager = request.app["m"]
     return web.json_response({"directories": [
-        {"student_key": f"main-{userid}", "user_id": userid}
+        {"student_key": f"main-{userid}", "user_id": userid, "logical_bytes": 0}
         for owner_site, userid in sorted(m.student_directories) if owner_site == site
     ]})
 
@@ -2171,6 +2180,7 @@ def make_apps():
     api.router.add_get("/api/v1/sessions", find_session)
     api.router.add_get("/api/v1/live-sessions", live_sessions)
     api.router.add_get("/api/v1/slot-history", slot_history)
+    api.router.add_post("/api/v1/slot-history", slot_history)
     api.router.add_get("/api/v1/student-directories", student_directories)
     api.router.add_post("/api/v1/sessions", create_session)
     api.router.add_get("/api/v1/sessions/{sid}", get_session)

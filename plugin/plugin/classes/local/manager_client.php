@@ -522,13 +522,14 @@ class manager_client {
      *
      * @param int $limit page size
      * @param int $offset number of rows to skip
+     * @param int[]|null $userids restrict to these Moodle user IDs, or null for all users
      * @return \stdClass the total and the sessions on this page
      */
-    public function list_slot_history(int $limit, int $offset): \stdClass {
+    public function list_slot_history(int $limit, int $offset, ?array $userids = null): \stdClass {
         $data = $this->expect_object($this->request(
-            'GET',
+            $userids === null ? 'GET' : 'POST',
             '/api/v1/slot-history',
-            null,
+            $userids === null ? null : ['user_ids' => $userids],
             ['limit' => $limit, 'offset' => $offset]
         ));
         if (!is_int($data->total ?? null) || $data->total < 0 || !is_array($data->sessions ?? null)) {
@@ -557,7 +558,8 @@ class manager_client {
         foreach ($data->directories as $row) {
             if (!$row instanceof \stdClass || !is_int($row->user_id ?? null) || $row->user_id <= 0
                     || !is_string($row->student_key ?? null)
-                    || !preg_match('/^[a-z0-9][a-z0-9_-]{0,31}-' . $row->user_id . '$/D', $row->student_key)) {
+                    || !preg_match('/^[a-z0-9][a-z0-9_-]{0,31}-' . $row->user_id . '$/D', $row->student_key)
+                    || (isset($row->logical_bytes) && (!is_int($row->logical_bytes) || $row->logical_bytes < 0))) {
                 throw new manager_exception('badresponse', 200, 'Invalid student directory');
             }
         }
