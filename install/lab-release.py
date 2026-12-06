@@ -612,6 +612,7 @@ SOURCE_FILES = (
     'manager/lab_manager/migrations/017_activity_checks.sql',
     'manager/lab_manager/migrations/018_workspace_vars.sql',
     'manager/lab_manager/migrations/019_image_revisions.sql',
+    'manager/lab_manager/migrations/020_slot_history.sql',
     'manager/lab_manager/migrations/__init__.py',
     'manager/lab_manager/orchestrator.py',
     'manager/lab_manager/netconfig.py',

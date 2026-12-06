@@ -577,7 +577,8 @@ def test_capabilities_report_the_start_budget(env, monkeypatch):
     assert body == {"version": agent.app.version, "start_budget_seconds": 120 + 60 + 3 * 90,
                     "guest_action_timeout_seconds": 90, "images_capture": False,
                     "capture_timeout_seconds": agent.CAPTURE_TIMEOUT, "projects_delete": True,
-                    "image_revisions": agent.IMAGES_DIR is not None}
+                    "image_revisions": agent.IMAGES_DIR is not None, "student_directories": True,
+                    "student_directory_sizes": True}
     assert calls == []
 
 
@@ -684,3 +685,40 @@ def test_retired_file_checks_backing_names_projects_hash_and_retry(env, monkeypa
     for _ in range(2):
         assert client.post("/images/retired-file", json={**body, "remove": True}).json() == {"state": "removed"}
     assert not target.exists() and not sidecar.exists()
+
+
+def test_student_directories_lists_only_real_directories_of_the_site(env, monkeypatch):
+    client, calls, _, _, ceph = env
+    students = ceph / agent.STUDENTS_DIR
+    for name in ("main-4", "main-27", "main-2-8", "other-3", "placeholder", "main-04", "main-9223372036854775808"):
+        (students / name).mkdir()
+    (students / "main-9").symlink_to(students / "main-4", target_is_directory=True)
+    (students / "main-10").touch()
+    real_getxattr = os.getxattr
+
+    def getxattr(fd, attribute):
+        if attribute != "ceph.dir.rbytes":
+            return real_getxattr(fd, attribute)
+        name = Path(os.readlink(f"/proc/self/fd/{fd}")).name
+        if name == "main-4":
+            return b"1048576"
+        if name == "main-2-8":
+            return b"0"
+        raise OSError(agent.errno.ENODATA, "Not available")
+
+    monkeypatch.setattr(agent.os, "getxattr", getxattr)
+    response = client.get("/student-directories/main")
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "student_keys": ["main-27", "main-4"],
+        "logical_bytes": {"main-27": None, "main-4": 1048576},
+    }
+    assert client.get("/student-directories/main-2").json() == {
+        "student_keys": ["main-2-8"], "logical_bytes": {"main-2-8": 0},
+    }
+    assert not any(args[0] == agent.PCT for args in calls)
+
+    students.chmod(0o777)
+    response = client.get("/student-directories/main")
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "SOURCE_UNSAFE"

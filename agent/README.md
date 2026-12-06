@@ -1,4 +1,4 @@
-# Lab Node Agent 1.5.0 — Proxmox LXC + CephFS
+# Lab Node Agent 1.7.0 — Proxmox LXC + CephFS
 
 Small **privileged helper** for each Proxmox VE cluster node. **mTLS required**. The standard Proxmox API with its limited-permission token should still handle cloning, networks, CPU/RAM, resource discovery and normal cluster orchestration.
 
@@ -64,6 +64,7 @@ All endpoints require a valid **client TLS certificate** signed by `manager-clie
 
 | Method | Endpoint | Behavior |
 |---|---|---|
+| GET | `/student-directories/{site_slug}` | List existing student directories for a Moodle site with CephFS recursive logical byte counts (1.7.0) |
 | PUT | `/students/{student_key}` | Ensure a student directory with configured mapped gns3 ownership |
 | DELETE | `/students/{student_key}/projects/{project_id}` | Delete one stopped project and the slot's state for it (1.4.0) |
 | GET | `/health` | Liveness (not storage health) |
