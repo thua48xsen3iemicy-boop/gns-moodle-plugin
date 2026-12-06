@@ -296,7 +296,7 @@ class AgentClient:
         return await self._student_call("POST", node, f"/slots/{vmid}/start", json=body,
                                         timeout=self.start_timeout)
 
-    async def student_directories(self, node: str, site_slug: str) -> list[dict] | None:
+    async def student_directories(self, node: str, site_slug: str) -> tuple[list[dict], bool] | None:
         capabilities = await self._call("GET", node, "/capabilities", timeout=2)
         if not isinstance(capabilities, dict) or capabilities.get("student_directories") is not True:
             return None
@@ -304,14 +304,21 @@ class AgentClient:
         keys = body.get("student_keys") if isinstance(body, dict) else None
         if not isinstance(keys, list):
             raise AgentUncertain(200, "Malformed student directory list")
+        has_sizes = capabilities.get("student_directory_sizes") is True
+        sizes = body.get("logical_bytes") if has_sizes else {}
+        if not isinstance(sizes, dict):
+            raise AgentUncertain(200, "Malformed student directory sizes")
         pattern = re.compile(rf"{re.escape(site_slug)}-([1-9][0-9]{{0,18}})")
         rows = []
         for key in keys:
             match = pattern.fullmatch(key) if isinstance(key, str) else None
             if not match or int(match[1]) > 2**63 - 1:
                 raise AgentUncertain(200, "Invalid key in student directory list")
-            rows.append({"student_key": key, "user_id": int(match[1])})
-        return rows
+            size = sizes.get(key)
+            if size is not None and (type(size) is not int or not 0 <= size <= 2**63 - 1):
+                raise AgentUncertain(200, "Invalid student directory size")
+            rows.append({"student_key": key, "user_id": int(match[1]), "logical_bytes": size})
+        return rows, has_sizes
 
     async def ensure_student(self, node: str, student_key: str) -> dict:
         """Idempotent: creates the student directory or confirms it; never touches contents."""

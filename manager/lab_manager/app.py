@@ -7,6 +7,7 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import timezone
+from typing import Annotated
 from ipaddress import ip_address
 
 import psycopg
@@ -76,6 +77,10 @@ class SessionCreate(Strict):
         if "%" in value:
             raise ValueError("IP addresses cannot include scope IDs")
         return str(ip_address(value))
+
+
+class SlotHistoryFilter(Strict):
+    user_ids: list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]] = Field(max_length=100000)
 
 
 class LabValidate(Strict):
@@ -485,7 +490,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         features = ["consoles", "observer", "resume", "facts", "checks", "check-scripts", "check-script-needs", "forecast",
                     "activity-checks",
                     "purge",
-                    "maintenance", "iso", "live-sessions", "console-activity", "slot-history", "student-directories"]
+                    "maintenance", "iso", "live-sessions", "console-activity", "slot-history", "student-directories", "slot-history-users"]
         body = {"schema": "gns3lab.info/1", "version": VERSION, "session_schemas": ["gns3lab.session/1"],
                 "options": list(OPTIONS), "features": features}
         if settings.images is not None:
@@ -608,28 +613,44 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
                               created_at=iso_or_none(s["created_at"])) for s in rows],
         }
 
-    @app.get("/api/v1/slot-history")
-    async def slot_history(site=Depends(site_of), limit: int = Query(50, ge=1, le=100),
-                           offset: int = Query(0, ge=0, le=2**31 - 1)):
-        rows, total = await store.slot_history(site.slug, limit, offset)
+    async def slot_history_page(site, limit, offset, user_ids=None):
+        rows, total = await store.slot_history(site.slug, limit, offset, user_ids=user_ids)
         return {"total": total, "sessions": [
             dict(row, started_at=iso_or_none(row["started_at"])) for row in rows
         ]}
 
+    @app.get("/api/v1/slot-history")
+    async def slot_history(site=Depends(site_of), limit: int = Query(50, ge=1, le=100),
+                           offset: int = Query(0, ge=0, le=2**31 - 1)):
+        return await slot_history_page(site, limit, offset)
+
+    @app.post("/api/v1/slot-history")
+    async def filtered_slot_history(body: SlotHistoryFilter, site=Depends(site_of),
+                                    limit: int = Query(50, ge=1, le=100),
+                                    offset: int = Query(0, ge=0, le=2**31 - 1)):
+        return await slot_history_page(site, limit, offset, body.user_ids)
+
     @app.get("/api/v1/student-directories")
     async def student_directories(site=Depends(site_of)):
-        # The filesystem is shared. A single successful node gives the full inventory.
+        # One node can read the shared inventory. Prefer a node that also reports sizes.
+        fallback = None
         try:
             async with asyncio.timeout(8):
                 for node in await services.pve.online_nodes():
                     try:
-                        rows = await services.agent.student_directories(node, site.slug)
+                        inventory = await services.agent.student_directories(node, site.slug)
                     except AgentError:
                         continue
-                    if rows is not None:
+                    if inventory is None:
+                        continue
+                    rows, has_sizes = inventory
+                    if has_sizes:
                         return {"directories": rows}
+                    fallback = rows
         except (PveError, TimeoutError):
             pass
+        if fallback is not None:
+            return {"directories": fallback}
         raise ApiError(503, "student_directories_unavailable",
                        "No online node agent could list student directories on CephFS")
 

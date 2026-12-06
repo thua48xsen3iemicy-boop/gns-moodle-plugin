@@ -220,7 +220,7 @@ async def test_info(tmp_path, dsn):
         r = await env.client.get("/api/v1/info")
         assert r.json() == {"schema": "gns3lab.info/1", "version": r.json()["version"],
                             "session_schemas": ["gns3lab.session/1"], "options": ["max_duration"],
-                            "features": ["consoles", "observer", "resume", "facts", "checks", "check-scripts", "check-script-needs", "forecast", "activity-checks", "purge", "maintenance", "iso", "live-sessions", "console-activity", "slot-history", "student-directories"]}
+                            "features": ["consoles", "observer", "resume", "facts", "checks", "check-scripts", "check-script-needs", "forecast", "activity-checks", "purge", "maintenance", "iso", "live-sessions", "console-activity", "slot-history", "student-directories", "slot-history-users"]}
         async with anon(env) as c:
             assert (await c.get("/api/v1/info")).status_code == 401
 
@@ -475,9 +475,18 @@ async def test_slot_history_keeps_original_ip_and_stopped_slot(tmp_path, dsn):
         assert row["session_id"] == sid and row["user_id"] == 42
         assert row["status"] == "stopped" and row["slot_vmid"] == running["slot_vmid"]
         assert row["started_at"] == running["started_at"] and row["launch_ip"] == "2001:db8::42"
+
+        path = "/api/v1/slot-history?limit=1"
+        filtered = await env.client.post(path, json={"user_ids": [42]})
+        assert filtered.json() == {"total": 1, "sessions": [row]}
+        no_users = await env.client.post(path, json={"user_ids": []})
+        assert no_users.json() == {"total": 0, "sessions": []}
+        invalid = await env.client.post(path, json={"user_ids": ["42"]})
+        assert invalid.status_code == 400
         async with anon(env, **{"Authorization": "Bearer " + "o" * 40,
                                 "X-Moodle-Site": "https://other.example.edu"}) as other:
             assert (await other.get("/api/v1/slot-history")).json() == {"total": 0, "sessions": []}
+            assert (await other.post(path, json={"user_ids": [42]})).json() == {"total": 0, "sessions": []}
 
 
 async def test_student_directories_from_shared_storage_not_session_records(tmp_path, dsn):
@@ -486,15 +495,21 @@ async def test_student_directories_from_shared_storage_not_session_records(tmp_p
         env.agent.student_directory_nodes = {"pve2"}
         response = await env.client.get("/api/v1/student-directories", params={"site": "other"})
         assert response.status_code == 200, response.text
-        assert response.json() == {"directories": [{"student_key": "main-42", "user_id": 42}]}
+        assert response.json() == {"directories": [{"student_key": "main-42", "user_id": 42, "logical_bytes": None}]}
         assert ("pve1", "GET", "/student-directories/main", None) not in env.agent.requests
         assert ("pve2", "GET", "/student-directories/main", None) in env.agent.requests
         async with anon(env, **{"Authorization": "Bearer " + "o" * 40,
                                 "X-Moodle-Site": "https://other.example.edu"}) as other:
             assert (await other.get("/api/v1/student-directories")).json() == {
-                "directories": [{"student_key": "other-7", "user_id": 7}]}
+                "directories": [{"student_key": "other-7", "user_id": 7, "logical_bytes": None}]}
         async with anon(env) as client:
             assert (await client.get("/api/v1/student-directories")).status_code == 401
+
+        env.agent.student_directory_nodes.add("pve3")
+        env.agent.student_size_nodes.add("pve3")
+        env.agent.student_directory_sizes["main-42"] = 0
+        response = await env.client.get("/api/v1/student-directories")
+        assert response.json() == {"directories": [{"student_key": "main-42", "user_id": 42, "logical_bytes": 0}]}
 
         env.agent.student_directory_nodes.clear()
         response = await env.client.get("/api/v1/student-directories")

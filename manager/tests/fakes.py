@@ -161,6 +161,8 @@ class FakeAgent:
         self.start_budget = 480  # start_budget_seconds of GET /capabilities; None: agent older than 1.2.1
         self.projects_delete = True  # agent 1.4.0
         self.student_directory_nodes = set(pve.nodes)
+        self.student_size_nodes = set()
+        self.student_directory_sizes = {}
         self.deleted_projects = []  # (student_key, project_id) of every DELETE that succeeded
         self.delete_fails = None  # (status, code) the next DELETE answers instead
 
@@ -195,12 +197,16 @@ class FakeAgent:
             return httpx.Response(200, json={"version": "1.2.1", "start_budget_seconds": self.start_budget,
                                              "guest_action_timeout_seconds": 120, "images_capture": self.images_capture, "capture_timeout_seconds": 900,
                                              "student_directories": node in self.student_directory_nodes,
+                                             "student_directory_sizes": node in self.student_size_nodes,
                                              **({"projects_delete": True} if self.projects_delete else {})})
         if path.startswith("/student-directories/") and node in self.student_directory_nodes:
             site = path.rsplit("/", 1)[1]
             pattern = re.compile(rf"{re.escape(site)}-[1-9][0-9]*")
             keys = sorted(key for key in self.students if pattern.fullmatch(key))
-            return httpx.Response(200, json={"student_keys": keys})
+            result = {"student_keys": keys}
+            if node in self.student_size_nodes:
+                result["logical_bytes"] = {key: self.student_directory_sizes.get(key) for key in keys}
+            return httpx.Response(200, json=result)
         if path == "/images/capture":
             if self.capture_fail_node == body['node_name']:
                 return self._err(422, {"code": "CAPTURE_NODE_MISSING", "message": "Missing disk"})

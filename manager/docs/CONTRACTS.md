@@ -1273,13 +1273,19 @@ Wipe отдельной ноды — другой механизм: он идё�
 
 - `slot-history` в `info.features`: `GET /api/v1/slot-history?limit=50&offset=0` возвращает
   `{"total": N, "sessions": [...]}` для сайта из заголовка `X-Moodle-Site`. Запись содержит `session_id`,
-  `user_id`, `instance_id`, `course_id`, `library_lab_id`, `lab_ref`, `mode`, `slot_vmid`, `status`, `stage`, `started_at`
+  `user_id`, `instance_id`, `course_id`, `library_lab_id`, `lab_ref`, `lab_def` (с 0.54.0), `mode`,
+  `slot_vmid`, `status`, `stage`, `started_at`
   (UTC, ISO 8601) и `launch_ip` (`null` для старых записей или если адрес неизвестен). Порядок —
   от новых запусков к старым. Включаются только сессии, дошедшие до `running` на слоте,
   пока в БД хранится сессия. Размер страницы от 1 до 100, смещение от 0 до 2147483647.
+- `slot-history-users` (0.54.0): `POST /api/v1/slot-history?limit=50&offset=0` отвечает тем же форматом.
+  Тело `{"user_ids": [42]}` ограничивает историю пользователями этого сайта до подсчёта и разбивки на страницы.
+  Принимает до 100000 положительных целых ID Moodle. Пустой список даёт пустую историю.
 - `student-directories` в `info.features`: `GET /api/v1/student-directories` возвращает
-  `{"directories": [{"student_key": "main-42", "user_id": 42}]}` для текущего сайта. Источник — CephFS,
-  которую читает один доступный агент (§5). Если ни один агент не вернул список, ответ —
+  `{"directories": [{"student_key": "main-42", "user_id": 42, "logical_bytes": 1048576}]}` для текущего сайта.
+  `logical_bytes` (с 0.54.0) — рекурсивный логический размер в байтах или `null`, если он недоступен.
+  Источник — CephFS, которую читает один доступный агент (§5), предпочтительно с возможностью `student_directory_sizes`.
+  Если ни один агент не вернул список, ответ —
   `503 student_directories_unavailable`. Пустой список означает, что каталогов для сайта нет.
 
 Оба запроса требуют учётные данные Moodle-сайта. Плагин проверяет право `moodle/site:config` и по ID

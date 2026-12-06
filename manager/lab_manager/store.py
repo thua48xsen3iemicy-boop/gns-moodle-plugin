@@ -347,17 +347,23 @@ class Store:
             )
             return await cur.fetchall()
 
-    async def slot_history(self, site, limit, offset):
-        """Every session of this site that reached a running slot, newest first."""
+    async def slot_history(self, site, limit, offset, *, user_ids=None):
+        """Sessions that reached a running slot, optionally filtered before pagination."""
+        if user_ids == []:
+            return [], 0
         where = " WHERE site = %s AND started_at IS NOT NULL AND slot_vmid IS NOT NULL"
+        params = (site,)
+        if user_ids is not None:
+            where += " AND user_id = ANY(%s::bigint[])"
+            params += (user_ids,)
         async with self.pool.connection() as conn:
-            cur = await conn.execute("SELECT count(*) AS total FROM sessions" + where, (site,))
+            cur = await conn.execute("SELECT count(*) AS total FROM sessions" + where, params)
             total = (await cur.fetchone())["total"]
             cur = await conn.execute(
-                "SELECT id AS session_id, user_id, instance_id, course_id, library_lab_id, lab_ref, mode,"
+                "SELECT id AS session_id, user_id, instance_id, course_id, library_lab_id, lab_ref, lab_def, mode,"
                 " slot_vmid, status, stage, started_at, host(launch_ip) AS launch_ip FROM sessions" + where +
                 " ORDER BY started_at DESC, id DESC LIMIT %s OFFSET %s",
-                (site, limit, offset),
+                (*params, limit, offset),
             )
             return await cur.fetchall(), total
 
