@@ -14,6 +14,7 @@ Agent endpoints (all synchronous, one operation per CT at a time):
     POST /slots/{vmid}/stop              {force}  pct shutdown --timeout 60, or pct stop if force
     POST /slots/{vmid}/reset             {}  agent 1.2: pct rollback of the stopped CT to its clean snapshot
                                          (disk and the whole CT config) -> {"state", "reset": true, "snapshot"}
+    GET  /student-directories/{site}    lists directory names on shared CephFS (student_directories capability)
     PUT  /students/{student_key}         ensure students/<key> (0700, mapped gns3 owner)
                                          -> {"student_key", "ready": true}; 409 if the existing
                                          directory has another owner (also briefly during a
@@ -43,6 +44,7 @@ feature/proxmox-node-agent is classified by HTTP status and wording:
         routes (capture, project delete) the code also means "mounted in a CT" and stays AgentRejected.
 """
 
+import re
 import ssl
 
 import httpx
@@ -293,6 +295,23 @@ class AgentClient:
         body = dict(self.mounts_body(student_key, code_revision, data_mode), actions=list(actions))
         return await self._student_call("POST", node, f"/slots/{vmid}/start", json=body,
                                         timeout=self.start_timeout)
+
+    async def student_directories(self, node: str, site_slug: str) -> list[dict] | None:
+        capabilities = await self._call("GET", node, "/capabilities", timeout=2)
+        if not isinstance(capabilities, dict) or capabilities.get("student_directories") is not True:
+            return None
+        body = await self._call("GET", node, f"/student-directories/{site_slug}", timeout=3)
+        keys = body.get("student_keys") if isinstance(body, dict) else None
+        if not isinstance(keys, list):
+            raise AgentUncertain(200, "Malformed student directory list")
+        pattern = re.compile(rf"{re.escape(site_slug)}-([1-9][0-9]{{0,18}})")
+        rows = []
+        for key in keys:
+            match = pattern.fullmatch(key) if isinstance(key, str) else None
+            if not match or int(match[1]) > 2**63 - 1:
+                raise AgentUncertain(200, "Invalid key in student directory list")
+            rows.append({"student_key": key, "user_id": int(match[1])})
+        return rows
 
     async def ensure_student(self, node: str, student_key: str) -> dict:
         """Idempotent: creates the student directory or confirms it; never touches contents."""
