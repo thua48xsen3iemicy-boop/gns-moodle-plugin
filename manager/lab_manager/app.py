@@ -6,7 +6,7 @@ import re
 import secrets
 import time
 from contextlib import asynccontextmanager
-from datetime import timezone
+from datetime import datetime, timezone
 
 import psycopg
 from fastapi import Depends, FastAPI, Query, Request
@@ -25,10 +25,10 @@ from .facts import build_state
 from .labs import Catalog, LabError, LabNotFound, deploy_ticket
 from .orchestrator import Failure, Orchestrator
 from .ownership import command_scope
-from .proxmox import PveClient
+from .proxmox import PveClient, PveError
 from .slot_client import GatewayClient, SlotClient, SlotError
 from .storage import StorageError, student_key, authoring_key
-from .store import LIVE, Store, RevisionChanged, ImageWithdrawn, CaptureConflict, Fenced, WorkspacePurging
+from .store import MaintenanceActive, LIVE, Store, RevisionChanged, ImageWithdrawn, CaptureConflict, Fenced, WorkspacePurging
 from .purge import Purges
 from .maintenance import Maintenance
 
@@ -262,6 +262,13 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         return JSONResponse(status_code=exc.status,
                             content={"error": exc.error, "message": exc.message, **exc.extra})
 
+    @app.exception_handler(MaintenanceActive)
+    async def admission_closed(request, exc):
+        return JSONResponse(status_code=503, content={
+            "error": "maintenance", "message": "Идёт техническое обслуживание",
+            "maintenance": await services.maintenance.public_state(),
+        })
+
     @app.exception_handler(ImageWithdrawn)
     async def withdrawn_handler(request, exc):
         return JSONResponse(status_code=409, content={"error": "lab_invalid", "message": str(exc)})
@@ -307,6 +314,9 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             raise ApiError(401, "unauthorized", "Invalid credentials or unknown X-Moodle-Site")
         return site
 
+    def stopping(s):
+        return s["stop_requested"] or (s["expires_at"] is not None and datetime.now(timezone.utc) >= s["expires_at"])
+
     def shown(s):
         """The session as the plugin sees it: a stop the orchestrator has not reached yet is already stopping.
 
@@ -314,7 +324,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         devices boot. Until then the row keeps queued/starting/running; reporting that would bring back the
         stop button after every poll and invite more clicks (CONTRACTS 2.3, stage stop_pending).
         """
-        if s["stop_requested"] and s["status"] in ("queued", "starting", "running"):
+        if stopping(s) and s["status"] in ("queued", "starting", "running"):
             return {**s, "status": "stopping", "stage": "stop_pending", "progress": None,
                     "status_message": "Остановка: завершается текущий шаг…"}
         return s
@@ -748,7 +758,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
     @app.post("/api/v1/sessions/{session_id}/state/refresh", status_code=202)
     async def refresh_state(session_id: str, site=Depends(site_of)):
         s = await own_session(session_id, site)
-        if s["status"] != "running":
+        if s["status"] != "running" or stopping(s):
             raise ApiError(409, "session_not_running", "Session is not running")
         await store.request_facts_refresh(s["id"])
         services.orchestrator.wake()
@@ -768,7 +778,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
     @app.post("/api/v1/sessions/{session_id}/checks", status_code=202)
     async def start_check(session_id: str, body: CheckRequest, site=Depends(site_of)):
         s = await own_session(session_id, site)
-        if s["status"] != "running":
+        if s["status"] != "running" or stopping(s):
             raise ApiError(409, "session_not_running", "Session is not running")
         if s["stage"] == "setup_debug":
             raise ApiError(409, "setup_failed", "The setup of the lab failed: the lab is kept for debugging only")
@@ -873,7 +883,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
 
     async def iso_session(session_id, site, node_id=None):
         s = await own_session(session_id, site)
-        if s["status"] != "running" or not s["topology"]:
+        if s["status"] != "running" or stopping(s) or not s["topology"]:
             raise ApiError(409, "session_not_running", "Session is not running")
         iso = await services.orchestrator.iso_nodes(s)
         if node_id is not None:
@@ -904,7 +914,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             if exc.code == "OPERATION_IN_PROGRESS":
                 raise ApiError(409, "iso_in_progress", "Другая операция слота ещё идёт, повторите позже") from exc
             raise ApiError(502, "slot_unavailable", "The slot did not accept the ISO request") from exc
-        except (Failure, Fenced, AgentError) as exc:
+        except (Failure, Fenced, AgentError, PveError) as exc:
             raise ApiError(503, "slot_unavailable", "The slot of this session cannot be commanded now") from exc
         await store.event(s["id"], s["slot_vmid"], "iso_requested",
                           {"node_id": body.node_id, "targets": targets, "operation_id": reply.get("operation_id"),
@@ -931,7 +941,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
     @app.post("/api/v1/sessions/{session_id}/console-tickets")
     async def console_ticket(session_id: str, body: TicketRequest, site=Depends(site_of)):
         s = await own_session(session_id, site)
-        if s["status"] != "running" or not s["topology"]:
+        if s["status"] != "running" or stopping(s) or not s["topology"]:
             raise ApiError(409, "session_not_running", "Session is not running")
         node_ids = {n["node_id"] for n in s["topology"]["topology"]["nodes"]}
         if body.node_id not in node_ids:
@@ -952,6 +962,10 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         slot = settings.slots.get(s["slot_vmid"])
         if slot is None:
             raise ApiError(503, "slot_unavailable", "Slot is not configured")
+        # Topology lookup may have raced a stop request.
+        current = await own_session(session_id, site)
+        if current["status"] != "running" or stopping(current):
+            raise ApiError(409, "session_not_running", "Session is not running")
         who = f"{s['id']}:{'observer' if body.readonly else 'owner'}"
         try:
             ticket = await services.gateway.issue(slot=slot.address, project_id=str(s["project_id"]),
@@ -968,7 +982,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
     async def activity_ticket(session_id: str, body: ActivityTicketRequest, site=Depends(site_of)):
         """Which consoles the owner has open and where they type, for an observer (CONTRACTS 6.3). Read only."""
         s = await own_session(session_id, site)
-        if s["status"] != "running" or not s["topology"]:
+        if s["status"] != "running" or stopping(s) or not s["topology"]:
             raise ApiError(409, "session_not_running", "Session is not running")
         slot = settings.slots.get(s["slot_vmid"])
         if slot is None:

@@ -349,7 +349,10 @@ class Orchestrator:
         except psycopg.Error as exc:
             log.warning("Check runs were not swept: %s", type(exc).__name__)
         maintenance_started = await self._maintenance_step()
-        for session in await self.store.live_sessions():
+        sessions = await self.store.live_sessions()
+        live_slots = {(s["slot_vmid"], s["slot_generation"]) for s in sessions}
+        self._claims = {entry for entry in self._claims if (entry[1][0], entry[1][3] // 2) in live_slots}
+        for session in sessions:
             task = self._tasks.get(session["id"])
             if task is None or task.done():
                 self._tasks[session["id"]] = asyncio.create_task(self.drive(session["id"]))
@@ -435,7 +438,20 @@ class Orchestrator:
                     # Raised by the claim before a stage runs; the stages' own calls are caught in step().
                     await self._quarantine(session, exc)
                     return
-                except (AgentError, SlotError) as exc:
+                except (AgentError, SlotError, PveError) as exc:
+                    if session["stage"] in ("ready", "setup_debug") and (
+                        session["stop_requested"] or (session["expires_at"] and now() >= session["expires_at"])
+                    ):
+                        # Record the stop without issuing any unfenced command. The
+                        # next tick must claim the cleanup generation before I/O.
+                        if session.get("mode") == "authoring":
+                            await self.store.observe_nodes(session, {
+                                n["name"]: "unknown" for n in session["topology"]["topology"]["nodes"]
+                            })
+                        reason = (session["stop_reason"] or "user") if session["stop_requested"] else "maxduration"
+                        await self._goto(session, "lab_stop", "Остановка лабы…", status="stopping",
+                                         slot_state="releasing", stop_requested=True, stop_reason=reason)
+                        return
                     message = f"Нет подтверждения владения слотом; слот удерживается: {exc}"[:500]
                     if session["status_message"] != message:
                         await self.store.update_session(session, status_message=message,

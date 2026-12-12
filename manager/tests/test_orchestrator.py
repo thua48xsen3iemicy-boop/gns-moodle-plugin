@@ -1232,3 +1232,30 @@ async def test_the_student_sees_why_the_stop_waits(tmp_path, dsn):
         await env.run(3)
         body = (await env.client.get(f"/api/v1/sessions/{sid}")).json()
         assert body["status"] == "stopping" and body["status_message"].startswith("Нет подтверждения владения слотом")
+
+
+@pytest.mark.parametrize("expired", [False, True])
+async def test_stop_during_pve_outage(tmp_path, dsn, monkeypatch, expired):
+    from lab_manager.proxmox import PveUnavailable
+
+    async def unavailable(*args):
+        raise PveUnavailable("offline")
+
+    async with make_env(tmp_path, dsn) as env:
+        sid = await start(env)
+        await env.run()
+        url = f"/api/v1/sessions/{sid}"
+        node = next(iter((await env.client.get(url)).json()["nodes"]))
+        if expired:
+            async with env.services.pool.connection() as conn:
+                await conn.execute("UPDATE sessions SET expires_at=now() WHERE id=%s", (sid,))
+        else:
+            await stop(env, sid)
+        assert (await env.client.post(url + "/console-tickets", json={"node_id": node})).status_code == 409
+        with monkeypatch.context() as patch:
+            patch.setattr(env.orch.pve, "find_ct_node", unavailable)
+            await env.orch.drive(sid)
+            assert (await session(env, sid))["stage"] == "lab_stop"
+        await env.run()
+        assert (await session(env, sid))["status"] == "stopped"
+        assert not env.orch._claims and sid not in env.orch._live_cache
