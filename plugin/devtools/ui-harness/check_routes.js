@@ -6,7 +6,7 @@
  *   PC1 and PC2 have the default route to R2 (their `gateway`); R2 a default route to R1 and a static route to
  *   10.2.20.0/24 via R3; R3 a static route back to 10.1.10.0/24 via R2, and a default route to a next hop nobody has
  *   in its subnet 10.0.13.0/30. R1 has no route back: PC1 reaches 10.2.20.0/24 there and back, 192.168.122.0/24 only one way.
- *   The arrows show from the "Addresses" level of detail on (further out only those of a selected node), go from their
+ *   The route switch works at any zoom. Arrows go from their
  *   node to the next hop, the broken one ends in "?", the findings name it, a tap on an arrow
  *   selects its node and paints the subnet pills by what it reaches (the NAT cloud, a provider, paints none); the card
  *   of the node lists its routes and reach.
@@ -95,7 +95,7 @@ async function scenario(browser, theme) {
     await page.waitForFunction(() => window.canvasStage);
     await sleep(700);
 
-    // Far out the scheme shows the subnets alone; a selected node shows its routes; closer in all the routes show.
+    // The route switch and the selection control arrows independently of zoom.
     await zoomTo(page, 1.2);
     await sleep(500);
     const shownArrows = () => page.locator('.route-arrow').evaluateAll(gs => gs.filter(g => getComputedStyle(g).display !== 'none')
@@ -113,7 +113,7 @@ async function scenario(browser, theme) {
     await page.evaluate(() => window.canvasStage.select(null));
     await sleep(200);
     await toggle.click();
-    // Far out L3 is the subnet pills alone: the addresses of a subnet show when its pill is selected.
+    // At overview scale the addresses of a subnet show when its pill is selected.
     const shownAddresses = () => page.locator('[data-subnet].auto-label').evaluateAll(gs => gs.filter(g => getComputedStyle(g.querySelector('.member-ip')).display !== 'none')
         .filter(g => getComputedStyle(g).display !== 'none').map(g => g.dataset.subnet));
     check('further out no address label of a subnet shows', (await shownAddresses()).length === 0, JSON.stringify(await shownAddresses()));

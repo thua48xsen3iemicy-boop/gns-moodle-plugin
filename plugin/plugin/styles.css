@@ -5455,10 +5455,13 @@ from{transform:translateY(40%);opacity:.3}
 .gns3lab-student.canvas-ui .route-arrow{cursor:pointer;--route:var(--k-route)}
 .gns3lab-student.canvas-ui .scene:not(.show-routes) .route-arrow,
 .gns3lab-student.canvas-ui .scene.has-sel .route-arrow:not(.on),
-.gns3lab-student.canvas-ui .scene:not(.all-ports) .link:not(.on) .port-name,
+.gns3lab-student.canvas-ui .scene:not(.all-ports) .link:not(.on):not(.preview-edge) .port-name,
+.gns3lab-student.canvas-ui .scene.has-sel:not(.all-ports)[data-lod="1"] [data-subnet].auto-label:not(.on),
 .gns3lab-student.canvas-ui .scene:not(.all-ports)[data-lod="0"] [data-subnet].auto-label:not(.on),
-.gns3lab-student.canvas-ui [data-lod="0"] .auto-label:not(.on) .member-ip,
-.gns3lab-student.canvas-ui [data-lod="1"] .auto-label:not(.on) .member-ip{display:none}
+.gns3lab-student.canvas-ui [data-lod="0"] .auto-label:not(.on):not(.preview-edge) .member-ip,
+.gns3lab-student.canvas-ui [data-lod="1"] .auto-label:not(.on):not(.preview-edge) .member-ip{display:none}
+.gns3lab-student.canvas-ui .scene .preview-edge.subnet-edge,
+.gns3lab-student.canvas-ui .scene .preview-edge .stroke{stroke-width:2.5}
 .gns3lab-student.canvas-ui .fact-options{display:flex;gap:4px;flex-wrap:wrap}
 .gns3lab-student.canvas-ui .fact-options button{font:500 12px var(--body);padding:5px 7px;border:1px solid var(--k-edge);border-radius:7px;background:var(--k-card);color:var(--fg)}
 .gns3lab-student.canvas-ui .fact-options button:is(:hover,[aria-pressed="true"]){border-color:var(--accent);color:var(--accent);background:var(--k-ctl)}
@@ -6313,6 +6316,7 @@ from{transform:translateY(40%);opacity:.3}
     z-index: 4;
     right: 14px;
     bottom: 58px;
+    box-sizing: border-box;
     width: min(320px,calc(100% - 28px));
     max-height: 36%;
     display: flex;
@@ -6331,7 +6335,11 @@ from{transform:translateY(40%);opacity:.3}
 .gns3lab-student.canvas-ui .fact-options[hidden],
 .gns3lab-student.canvas-ui .wrap:has(.object-card) .focus-panel {display:none}
 .gns3lab-student.canvas-ui .focus-panel :is(header,footer) {display:flex;align-items:center;gap:5px}
-.gns3lab-student.canvas-ui .focus-panel strong {font:600 15px var(--display);overflow-wrap:anywhere}
+.gns3lab-student.canvas-ui .focus-panel button[data-region="focusTitle"] {font:600 15px var(--display);overflow-wrap:anywhere;text-align:left;border:0;padding:2px 0;flex:1}
+.gns3lab-student.canvas-ui .focus-panel [data-region="focusTitle"]::after {content:" ▾";color:var(--accent)}
+.gns3lab-student.canvas-ui .focus-panel.folded [data-region="focusTitle"]::after {content:" ▴"}
+.gns3lab-student.canvas-ui .focus-panel.folded > :not(header) {display:none}
+.gns3lab-student.canvas-ui .focus-panel [data-region="focusRows"] button[data-network] {border-radius:0;border:0;border-top:1px solid var(--k-edge);color:var(--accent);padding:4px 0}
 .gns3lab-student.canvas-ui .focus-panel button {background:transparent;color:var(--fg);border:1px solid var(--k-edge);border-radius:7px;padding:4px 8px;font:inherit}
 .gns3lab-student.canvas-ui .focus-panel button:last-child:is([data-region]) {margin-left:auto}
 .gns3lab-student.canvas-ui .focus-panel button:is(:hover,[aria-pressed=true]) {color:var(--accent);background:var(--k-ctl);border-color:var(--accent)}
@@ -6340,6 +6348,12 @@ from{transform:translateY(40%);opacity:.3}
 .gns3lab-student.canvas-ui .scene [data-member] text {cursor:pointer;pointer-events:visiblePainted}
 .gns3lab-student.canvas-ui .scene [data-member]:hover text {fill:var(--accent)}
 @media (max-width: 600px) {
-    .gns3lab-student.canvas-ui .focus-panel {max-height:27%;bottom:54px}
+    .gns3lab-student.canvas-ui .focus-panel {max-height:24%;bottom:54px;padding:6px 10px}
     .gns3lab-student.canvas-ui .focus-panel button {min-height:32px}
 }
+.gns3lab-student.canvas-ui .scene:not(.show-stp) .stp-label {display:none}
+.gns3lab-student.canvas-ui .study-overlay line {stroke:var(--k-route);stroke-width:2.5;vector-effect:non-scaling-stroke}
+.gns3lab-student.canvas-ui .study-overlay .return-path line {stroke:var(--accent);stroke-dasharray:5 5}
+.gns3lab-student.canvas-ui .study-overlay .peer line {stroke:var(--accent);stroke-dasharray:8 3}
+.gns3lab-student.canvas-ui .study-overlay .missing-peer line {stroke:var(--k-problem);stroke-dasharray:3 4}
+.gns3lab-student.canvas-ui .focus-panel select {width:100%;margin-top:6px;background:var(--k-ctl);color:var(--fg);border:1px solid var(--k-edge);padding:5px;border-radius:6px;font:inherit}

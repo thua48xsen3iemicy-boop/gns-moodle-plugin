@@ -23,13 +23,13 @@
  */
 /* eslint-disable curly, max-len, jsdoc/require-jsdoc, no-eq-null */
 import {svgEl as el, store} from 'mod_gns3lab/dom';
-import {clamp, isHost, esc} from 'mod_gns3lab/model';
+import {clamp, isHost, isProvider, esc} from 'mod_gns3lab/model';
 import {factsStatus, layerHelp, layerIssues} from 'mod_gns3lab/canvasfacts';
 import {PILL_H, canvasL2, linkDirections} from 'mod_gns3lab/canvasmodel';
-import {linkOfIf, portStp, reach, stpBlocks, stpRoot, stpShort} from 'mod_gns3lab/facts';
+import {linkOfIf, portStp, reach, trace, v4, stpBlocks, stpRoot, stpShort} from 'mod_gns3lab/facts';
 
 export const STRING_KEYS = [
-    'ui_canvas_title', 'ui_canvas_l4', 'ui_canvas_duplex',
+    'ui_path', 'ui_canvas_title', 'ui_canvas_l4', 'ui_canvas_duplex',
     'ui_canvas_blocked', 'ui_canvas_stp_blocked', 'ui_canvas_stp_root', 'ui_canvas_stp_self', 'ui_canvas_unknown', 'ui_canvas_disconnected', 'ui_canvas_objects',
     'ui_canvas_card_layers', 'ui_canvas_interface', 'ui_canvas_admin', 'ui_canvas_oper',
     'ui_assignments', 'ui_assignments_empty', 'ui_canvas_practice', 'ui_overview', 'ui_canvas_l1_help', 'ui_canvas_l2_help', 'ui_canvas_l3_help',
@@ -105,8 +105,15 @@ const TOOLS_TOP = 106;
 export class CanvasView {
     constructor(stage) {
         this.stage = stage;
-        this.options = {ports: false, routes: false};
+        this.options = {ports: false, routes: false, stp: false, ospf: false};
+        this.target = stage.r('pathTarget');
+        this.target.onchange = () => stage.applySel();
         this.panel = stage.r('focusPanel');
+        const title = stage.r('focusTitle');
+        title.onclick = () => {
+            const folded = this.panel.classList.toggle('folded');
+            title.setAttribute('aria-expanded', String(!folded));
+        };
         stage.r('focusClose').onclick = () => {
             stage.select(null);
             stage.call('closeOverlays');
@@ -121,6 +128,22 @@ export class CanvasView {
             if (row) stage.select({kind: 'subnet', id: row.dataset.network, member: row.dataset.endpoint});
         };
         this.controls = stage.r('factOptions');
+        // Preview one broadcast domain or subnet with a mouse. A tap always pins it.
+        stage.svg.addEventListener('pointerover', event => {
+            if (event.pointerType !== 'mouse' || stage.sel) return;
+            const item = event.target.closest('.subnet-object, .l2-virtual');
+            if (!item || item === this.preview) return;
+            this.preview = item;
+            const domain = this.l2?.virtuals.get(item.dataset.virtual)?.domain;
+            if (domain) this.l2.segments.filter(p => p.domain === domain).forEach(p => p.g?.classList.add('preview-edge'));
+            if (item.dataset.subnet) {
+                stage.svg.querySelectorAll('[data-subnet]').forEach(g => {
+                    if (g.dataset.subnet === item.dataset.subnet) g.classList.add('preview-edge');
+                });
+            }
+            item.addEventListener('pointerleave', () => this.clearPreview(), {once: true});
+            this.scheduleLabels();
+        });
         this.controls.onclick = event => {
             const button = event.target.closest('[data-option]');
             if (!button) return;
@@ -176,6 +199,7 @@ export class CanvasView {
 
     reset() {
         this.rails = [];
+        this.hasStp = false;
         this.l2 = this.stage.layer === 'l2' && this.stage.der ? canvasL2(this.stage) : null;
         // Re-resolve the selection against the current filtered snapshot, even outside L2.
         this.logical = this.l2 || (this.stage.der && ['segment', 'switchvlan'].includes(this.stage.sel?.kind)
@@ -350,6 +374,11 @@ export class CanvasView {
             if (!vertex || !vertex.startsWith('S|') || !iface) return;
             const port = portStp(iface, Number(vertex.split('|')[2]));
             if (!port) return;
+            this.hasStp = true;
+            const pos = side ? .62 : .38;
+            const label = el('g', {class: 'auto-label stp-label', 'data-priority': 2}, g);
+            el('text', {x: a.cx + pos * (b.cx - a.cx), y: a.cy + pos * (b.cy - a.cy) + 12,
+                class: 'caption'}, label).textContent = stpShort(port);
             notes.push(`${from.orig?.name || from.name || ''} ${iface.name}: ${stpShort(port)}`);
             if (!stpBlocks(port)) return;
             // Just outside the pill (or the icon) of the switch, on the curve.
@@ -524,7 +553,7 @@ export class CanvasView {
             });
         } else if (s.layer === 'l2') {
             (this.l2?.segments || []).forEach(segment => (segment.ends || []).forEach(([id, from, to]) => add(id, from, to)));
-        } else if (s.layer !== 'l4') {
+        } else {
             s.model.links.forEach(l => {
                 const a = s.model.nodes.get(l.a.nodeId), b = s.model.nodes.get(l.b.nodeId);
                 add(a.id, a, b); add(b.id, b, a);
@@ -709,6 +738,9 @@ export class CanvasView {
         s.svg.style.setProperty('--node-ring', clamp(s.view.k, .5, 1.1) + 'px');
         s.svg.dataset.factlayer = s.layer;
         this.controls.hidden = s.layer === 'l1';
+        this.controls.querySelector('[data-option="ospf"]').hidden = s.layer !== 'l3' || !s.der?.rt.edges.length;
+        this.controls.querySelector('[data-option="stp"]').hidden = s.layer !== 'l2' || !this.hasStp;
+        s.svg.classList.toggle('show-stp', this.options.stp);
         this.controls.querySelector('[data-option="routes"]').hidden = s.layer !== 'l3';
         s.svg.classList.toggle('all-ports', this.options.ports);
         s.svg.classList.toggle('show-routes', this.options.routes);
@@ -757,12 +789,84 @@ export class CanvasView {
         this.renderHud();
         this.positionSubnets();
         let empty = '';
-        if (s.layer === 'l4') empty = s.s('ui_canvas_l4');
-        else if (s.layer === 'l3' && !this.subnets.length) empty = s.s('ui_canvas_empty_l3');
+        if (s.layer === 'l3' && !this.subnets.length) empty = s.s('ui_canvas_empty_l3');
         else if (s.layer === 'l2' && (!this.l2 || (!this.l2.virtuals.size && !this.l2.segments.length))) empty = s.s('ui_canvas_empty_l2');
         s.r('canvasEmpty').textContent = empty; s.r('canvasEmpty').hidden = !empty;
 
     }
+
+    // The overlay uses the same filtered nodes and derived facts as the visible layers.
+    stroke(from, to, type, text) {
+        const s = this.stage, a = s.model.nodes.get(from), b = s.model.nodes.get(to);
+        if (!a || !b) return;
+        const group = el('g', {class: type}, this.overlay);
+        el('line', {x1: a.cx, y1: a.cy, x2: b.cx, y2: b.cy}, group);
+        if (!text) return;
+        const label = el('g', {class: 'auto-label', 'data-priority': 1}, group);
+        el('text', {x: (a.cx + b.cx) / 2, y: (a.cy + b.cy) / 2 - 14, class: 'pip'}, label).textContent = text;
+    }
+
+    protocols(sel, nodes, add) {
+        const s = this.stage;
+        if (!this.options.ospf || !s.der) return;
+        const seeds = new Set(nodes);
+        if (sel?.kind === 'subnet') this.subnets.find(x => x.key === sel.id)?.members.forEach(m => seeds.add(m.nodeId));
+        s.der.rt.edges.forEach(e => {
+            if (sel && !seeds.has(e.a) && !seeds.has(e.b)) return;
+            const state = e.miss ? '×' : String(e.state).toUpperCase();
+            const text = 'OSPF · A' + e.area + ' · ' + state;
+            this.stroke(e.a, e.b, e.miss ? 'missing-peer' : 'peer', text);
+            nodes.add(e.a);
+            nodes.add(e.b);
+            const peer = id => s.model.nodes.get(id).name + ' ' + (e.ifs[id] || '?');
+            add(peer(e.a) + ' ↔ ' + peer(e.b) + ' · ' + text + (e.reason ? ' · ' + e.reason : ''));
+        });
+    }
+
+    // An IP is a usable destination only when it uniquely identifies a visible endpoint.
+    path(id, nodes, subnets, rows, add) {
+        const s = this.stage, target = this.target;
+        if (!s.fx?.nodes.has(id) || !s.der || isProvider(s.model.nodes.get(id))) return;
+        const name = key => s.model.nodes.get(key)?.name || '?';
+        const choices = [...s.der.l3.byIp].filter(([, list]) => list.length === 1 && list[0].nodeId !== id);
+        const options = '<option value="">' + esc(s.s('ui_path')) + '</option>' +
+            choices.map(([ip, [m]]) => '<option value="' + esc(ip) + '">' + esc(name(m.nodeId) + ' · ' + ip) + '</option>').join('');
+        if (options !== this.lastOptions) {
+            const old = target.value;
+            target.innerHTML = options;
+            target.value = old;
+            this.lastOptions = options;
+        }
+        target.hidden = !choices.length;
+        if (!target.value) return;
+        const dest = s.der.l3.byIp.get(target.value)[0].nodeId;
+        const there = trace(s.model, s.fx, s.der, id, target.value);
+        // Use the same border NAT assumption as reach() for an external destination.
+        const last = there.hops[there.hops.length - 1];
+        const border = isProvider(s.model.nodes.get(dest)) && last && last.nodeId !== id ? v4(last.iface)[0]?.ip : null;
+        const reply = border || there.src;
+        const back = there.ok && reply && s.der.l3.byIp.get(reply)?.length === 1
+            ? trace(s.model, s.fx, s.der, dest, reply) : null;
+        rows.clear();
+        nodes.clear();
+        subnets.clear();
+        this.markReach(null);
+        const show = (result, key) => {
+            const way = result.path.map(name).join(' → ');
+            add(s.s(key) + ' · ' + way + (result.fail ? ' · ' + result.fail.text : ' ✓'));
+            result.path.forEach((node, i) => {
+                nodes.add(node);
+                if (i) this.stroke(result.path[i - 1], node, key.endsWith('back') ? 'return-path' : 'out-path',
+                    key.endsWith('back') ? '' : String(i));
+            });
+        };
+        show(there, 'ui_canvas_reach_there');
+        if (there.ok && border) add(s.s('ui_canvas_reach_nat').replace('{$a}', name(last.nodeId) + ' ' + border));
+        if (back) show(back, 'ui_canvas_reach_back');
+        else if (there.ok) add(s.s('ui_canvas_reach_unknown'));
+        there.hops.forEach(h => add(name(h.nodeId) + ' · ' + h.iface.name + (h.route ? ' → ' + h.route.via : '')));
+    }
+
 
     // Match actual broadcast domains, never VLAN numbers alone. A trunk can carry several domains.
     focus(sel, domains, links, subnets, nodes) {
@@ -804,28 +908,30 @@ export class CanvasView {
                 if (m.dom) domains.add(m.dom);
                 const l = wire(m);
                 if (l) links.add(l.id);
-                if (sel.member) title = name(m.nodeId) + ' · ' + m.iface.name;
+                if (sel.member) title = name(m.nodeId) + ' · ' + this.portText(s.model.nodes.get(m.nodeId), m.iface);
             }
             if (s.layer === 'l3') subnets.add(x.key);
         }));
-        if (sel.kind === 'subnet' && sel.member && !members.length) {
-            this.panel.hidden = true;
-            return;
-        }
         if (sel.kind === 'vlan') title = [...domains][0]?.label || 'VLAN';
-        if (!link && sel.kind !== 'node') domains.forEach(d => d.links.forEach(id => links.add(id)));
+        if (!link && sel.kind !== 'node' && !(sel.member && links.size)) domains.forEach(d => d.links.forEach(id => links.add(id)));
         if (s.layer === 'l1') {
             s.model.links.filter(l => links.has(l.id)).forEach(l => add(cable(l)));
         } else if (s.layer === 'l2') {
             this.l2?.segments.forEach(p => {
                 if (p !== segment && !(virtual && [p.va, p.vb].includes(virtual.id)) &&
                     !domains.has(p.domain) && !(links.has(p.link.id) && !domains.size)) return;
+                if (this.options.stp) {
+                    [[p.link.a, p.pa], [p.link.b, p.pb]].forEach(([end, iface]) => {
+                        const stp = portStp(iface, p.vlan);
+                        if (stp && s.endShown(end)) add(port(end) + ' · STP ' + stpShort(stp));
+                    });
+                }
                 const trunk = p.trunk ? 'trunk · ' : '';
                 add(cable(p.link) + (p.vlan == null ? '' : ' · ' + trunk + 'VLAN ' + p.vlan));
             });
         } else {
             members.forEach(m => {
-                const label = name(m.nodeId) + ' ' + m.iface.name + ' · ' + m.c.ip + '/' + m.c.pre;
+                const label = name(m.nodeId) + ' ' + this.portText(s.model.nodes.get(m.nodeId), m.iface) + ' · ' + m.c.ip + '/' + m.c.pre;
                 rows.add('<button type="button" data-network="' + esc(m.c.key) + '" data-endpoint="' +
                     esc(endpoint(m)) + '">' + esc(label) + '</button>');
             });
@@ -835,6 +941,14 @@ export class CanvasView {
         if (s.layer !== 'l2') domains.forEach(d => {
             if (d.vlans.length) add('VLAN ' + d.vlans.join(' + ') + ' · ' + d.switches.map(name).join(', '));
         });
+        if (s.layer === 'l3') {
+            domains.clear();
+            if (sel.kind === 'node' && this.options.routes) {
+                (D?.l3.rt.byNode.get(sel.id) || []).forEach(r => add(r.dst + ' → ' + r.via + (r.why ? ' · ' + r.why : '')));
+            }
+            this.protocols(sel, nodes, add);
+            if (sel.kind === 'node') this.path(sel.id, nodes, subnets, rows, add);
+        }
         if (!rows.size) add(s.s('ui_canvas_no_layer_data'));
         s.r('focusTitle').textContent = title;
         const body = s.r('focusRows'), html = [...rows].join('');
@@ -847,16 +961,44 @@ export class CanvasView {
     }
 
 
+    clearPreview() {
+        if (!this.preview) return;
+        this.stage.svg.querySelectorAll('.preview-edge').forEach(g => g.classList.remove('preview-edge'));
+        this.preview = null;
+        this.scheduleLabels();
+    }
+
     select() {
-        const s = this.stage, sel = s.layer === 'l4' ? null : s.sel, D = s.der;
+        this.clearPreview();
+        const s = this.stage, sel = s.sel, D = s.der;
         s.svg.classList.toggle('has-sel', !!sel);
         this.markReach(null);
         s.vp.querySelectorAll('.on,.sel,.connection-related,.connection-primary,.connection-dim').forEach(e => e.classList.remove('on', 'sel', 'connection-related', 'connection-primary', 'connection-dim', 'by-subnet'));
         const mark = (attr, id, primary = false) => s.svg.querySelectorAll(`[${attr}="${CSS.escape(String(id))}"]`).forEach(e => e.classList.add(...(primary ? ['on', 'sel'] : ['on'])));
         const nodes = new Set(), links = new Set(), subnets = new Set(), domains = new Set();
         s.svg.dataset.connectionFocus = sel ? 'true' : 'false';
+        this.overlay?.remove();
+        this.overlay = el('g', {class: 'study-overlay', 'pointer-events': 'none'}, s.L.l3);
+        this.target.hidden = true;
+        if (sel?.kind !== 'node' || this.source !== sel.id || s.layer !== 'l3' || s.layers.length === 1) this.target.value = '';
+        this.source = sel?.kind === 'node' ? sel.id : null;
         this.panel.hidden = !sel || s.layers.length === 1;
-        if (!sel) { this.scheduleLabels(); return; }
+        if (this.panel.hidden) {
+            this.panel.classList.remove('folded');
+            s.r('focusTitle').setAttribute('aria-expanded', 'true');
+            s.r('focusTitle').textContent = '';
+            s.r('focusRows').textContent = '';
+            this.lastRows = null;
+        }
+        if (s.layer !== 'l3' || sel?.kind !== 'node') {
+            this.target.textContent = '';
+            this.lastOptions = null;
+        }
+        if (!sel) {
+            if (s.layer === 'l3') this.protocols(null, nodes, () => {});
+            this.scheduleLabels();
+            return;
+        }
         if (sel.kind === 'node') {
             nodes.add(sel.id); mark('data-node', sel.id, true);
             if (s.layer === 'l3' && D) {
@@ -922,14 +1064,13 @@ export class CanvasView {
             if (l) { nodes.add(l.a.nodeId); nodes.add(l.b.nodeId); }
         });
         // The routes of a selected node and those that lead to it, with their next hops.
-        if (this.options.routes && sel.kind === 'node') (this.routeArrows || []).forEach(r => {
+        if (this.options.routes && !this.target.value && sel.kind === 'node') (this.routeArrows || []).forEach(r => {
             if (r.from !== sel.id && r.to !== sel.id) return;
             r.g.classList.add('on');
             nodes.add(r.from);
             if (r.to) nodes.add(r.to);
         });
-        // The routes of the nodes of a selected subnet, from them and to them: shown from the "Addresses" level of detail on
-        // (by-subnet, styles.css), further out the pill shows the addresses of its members alone.
+        // In route mode show both directions for the selected subnet at every zoom.
         if (sel.kind === 'subnet' && s.layer === 'l3' && D) {
             const subnet = D.l3.subnets.find(x => x.key === sel.id), members = new Set(subnet ? subnet.members.map(m => m.nodeId) : []);
             (this.routeArrows || []).forEach(r => {
@@ -1037,8 +1178,7 @@ export class CanvasView {
         this.leads.textContent = '';
         const occupied = [...svg.querySelectorAll('.node .ico,.l2-virtual > rect,.subnet-object rect,.drawing text,.duplex-label')]
             .filter(visible).map(box).filter(r => r.w && r.h);
-        // Only objects of the scheme push labels aside: the screen edge and the panels over the scheme do not, so labels
-        // do not slide while the scheme is dragged.
+        // Keep endpoint labels whole near the edge. Other labels stay anchored while panning.
         labels.map(g => {
             const texts = [...g.querySelectorAll('text')].filter(visible);
             if (!texts.length) return null;
@@ -1053,6 +1193,7 @@ export class CanvasView {
                 }
                 const offset = offsets.find(([dx, dy]) => {
                     const c = {...r, x: r.x + dx, y: r.y + dy};
+                    if (g.dataset.member && (c.x < 2 || c.x + c.w > root.width - 2)) return false;
                     return !occupied.some(b => overlaps(c, b));
                 });
                 if (!offset) { g.classList.add('label-hidden'); return; }

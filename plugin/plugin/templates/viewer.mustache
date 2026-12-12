@@ -148,6 +148,8 @@
             <div class="dhint" data-region="dhint" hidden></div>
             <div class="hud-tools" data-region="hudTools">
                 <div class="fact-options" data-region="factOptions" hidden>
+                    <button type="button" data-option="stp" aria-pressed="false" hidden>STP</button>
+                    <button type="button" data-option="ospf" aria-pressed="false" hidden>OSPF</button>
                     <button type="button" data-option="ports" aria-pressed="false">{{#str}}ui_all_ports, mod_gns3lab{{/str}}</button>
                     <button type="button" data-option="routes" aria-pressed="false">{{#str}}ui_canvas_routes, mod_gns3lab{{/str}}</button>
                 </div>
@@ -162,9 +164,10 @@
             <button class="hud-tongue" type="button" data-region="hudTongue" aria-label="{{#str}}ui_hud_show, mod_gns3lab{{/str}}" title="{{#str}}ui_hud_show, mod_gns3lab{{/str}}"><b data-region="hudTongueLayer"></b><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button>
             <div class="empty-surface" data-region="canvasEmpty" hidden></div>
             <aside class="focus-panel" data-region="focusPanel" hidden>
-                <header><strong data-region="focusTitle"></strong>
+                <header><button type="button" data-region="focusTitle" aria-expanded="true"></button>
                     <button type="button" data-region="focusClose" aria-label="{{#str}}ui_close, mod_gns3lab{{/str}}">×</button>
                 </header>
+                <select data-region="pathTarget" aria-label="{{#str}}ui_path, mod_gns3lab{{/str}}" hidden></select>
                 <div data-region="focusRows"></div>
                 <footer>
                     <button type="button" data-show="l1">L1</button>

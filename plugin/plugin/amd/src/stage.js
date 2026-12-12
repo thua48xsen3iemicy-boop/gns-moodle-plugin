@@ -511,6 +511,8 @@ export class Stage {
         this.canvas.reset();
         if (this.sel && this.sel.kind === 'switchvlan' && (!this.canvas.logical || !this.canvas.logical.virtuals.has(this.sel.id))) this.sel = null;
         if (this.sel && this.sel.kind === 'segment' && !this.canvas.logical?.segments.some(p => p.id === this.sel.id)) this.sel = null;
+        if (this.sel?.member && !this.canvas.subnets.some(x => x.key === this.sel.id &&
+            x.members.some(m => JSON.stringify([m.nodeId, m.iface.name]) === this.sel.member))) this.sel = null;
         const b = {x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity};
         this.grow = (x0, y0, x1, y1) => {
             b.x0 = Math.min(b.x0, x0);
