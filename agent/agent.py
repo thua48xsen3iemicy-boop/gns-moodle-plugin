@@ -205,7 +205,7 @@ def require_fence(vmid, request):
 
 app = FastAPI(
     title="Lab Node Agent",
-    version="1.5.0",
+    version="1.7.0",
     docs_url=None, redoc_url=None, openapi_url=None,
 )
 
@@ -452,6 +452,8 @@ def capabilities():
         "images_capture": IMAGES_DIR is not None and shutil.which("qemu-img") is not None,
         "capture_timeout_seconds": CAPTURE_TIMEOUT,
         "projects_delete": True,
+        "student_directories": True,
+        "student_directory_sizes": True,
     }
 
 
@@ -515,6 +517,70 @@ def stop(vmid: VMID, options: Stop, request: Request):
         return {"vmid": vmid, "state": lxc_state(vmid)}
 
 
+@contextmanager
+def open_students_parent():
+    """Open the configured, administrator-controlled directory on the CephFS mount."""
+    validate_cephfs()
+    parent = CEPH_ROOT / STUDENTS_DIR
+    validate_no_symlinks(parent)
+    if run_cmd([FINDMNT, "-T", str(parent), "-n", "-o", "TARGET"], timeout=10) != str(CEPH_ROOT):
+        raise api_error(422, "SOURCE_UNSAFE", "Students parent is not on expected CephFS mount")
+    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        if st.st_uid not in ADMIN_UIDS or st.st_mode & 0o022:
+            raise api_error(422, "SOURCE_UNSAFE", "Students parent must be administrator-controlled")
+        for acl in ("system.posix_acl_access", "system.posix_acl_default"):
+            try:
+                os.getxattr(fd, acl)
+            except OSError as exc:
+                if exc.errno not in (errno.ENODATA, errno.ENOTSUP):
+                    raise api_error(503, "STORAGE_UNAVAILABLE", "Cannot verify students parent ACL")
+            else:
+                raise api_error(422, "SOURCE_UNSAFE", "Students parent ACL is unsupported")
+        yield parent, fd
+    finally:
+        os.close(fd)
+
+
+def student_directory_bytes(parent_fd: int, name: str, device: int) -> int | None:
+    """Read CephFS's recursive logical byte count without traversing the student's files."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        try:
+            if os.fstat(fd).st_dev != device:
+                return None
+            value = os.getxattr(fd, "ceph.dir.rbytes")
+        finally:
+            os.close(fd)
+    except OSError:
+        # Missing xattrs or an inaccessible directory must not look like zero bytes.
+        return None
+    if len(value) <= 19 and value.isdigit() and int(value) <= 2**63 - 1:
+        return int(value)
+    return None
+
+
+@app.get("/student-directories/{site_slug}")
+def student_directories(site_slug: Annotated[str, ApiPath(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")]):
+    """List this site's directories with their CephFS recursive byte counts."""
+    prefix = f"{site_slug}-"
+    sizes = {}
+    try:
+        with open_students_parent() as (_, fd), os.scandir(fd) as entries:
+            device = os.fstat(fd).st_dev
+            for entry in entries:
+                if not entry.name.startswith(prefix):
+                    continue
+                suffix = entry.name[len(prefix):]
+                if (re.fullmatch(r"[1-9][0-9]{0,18}", suffix) and int(suffix) <= 2**63 - 1
+                        and entry.is_dir(follow_symlinks=False)):
+                    sizes[entry.name] = student_directory_bytes(fd, entry.name, device)
+    except OSError as exc:
+        raise api_error(503, "STORAGE_UNAVAILABLE", "Cannot list student directories") from exc
+    return {"student_keys": sorted(sizes), "logical_bytes": sizes}
+
+
 @app.put("/students/{student_key}")
 def ensure_student(student_key: Key):
     # Path parameters need the same fullmatch protection as mount body keys.
@@ -526,26 +592,8 @@ def ensure_student(student_key: Key):
             raise ValueError()
     except (TypeError, ValueError):
         raise api_error(503, "STUDENT_IDS_NOT_CONFIGURED", "Configure mapped gns3 host UID/GID first")
-    validate_cephfs()
-    parent = CEPH_ROOT / STUDENTS_DIR
-    validate_no_symlinks(parent)
-    if run_cmd([FINDMNT, "-T", str(parent), "-n", "-o", "TARGET"], timeout=10) != str(CEPH_ROOT):
-        raise api_error(422, "SOURCE_UNSAFE", "Students parent is not on expected CephFS mount")
     try:
-        parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            st = os.fstat(parent_fd)
-            if st.st_uid not in ADMIN_UIDS or st.st_mode & 0o022:
-                raise api_error(422, "SOURCE_UNSAFE", "Students parent must be administrator-controlled")
-            # Reject access and default ACLs (mkdir must not inherit extra access).
-            for acl in ("system.posix_acl_access", "system.posix_acl_default"):
-                try:
-                    os.getxattr(parent_fd, acl)
-                except OSError as exc:
-                    if exc.errno not in (errno.ENODATA, errno.ENOTSUP):
-                        raise api_error(503, "STORAGE_UNAVAILABLE", "Cannot verify students parent ACL")
-                else:
-                    raise api_error(422, "SOURCE_UNSAFE", "Students parent ACL is unsupported")
+        with open_students_parent() as (parent, parent_fd):
             created = False
             try:
                 os.mkdir(student_key, mode=0o700, dir_fd=parent_fd)
@@ -567,8 +615,6 @@ def ensure_student(student_key: Key):
                     raise api_error(409, "STUDENT_DIR_OWNER", "Existing student directory has a different owner")
             finally:
                 os.close(fd)
-        finally:
-            os.close(parent_fd)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR):
             raise api_error(422, "SOURCE_UNSAFE", "Student path is not a real directory")

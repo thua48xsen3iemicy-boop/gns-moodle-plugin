@@ -58,6 +58,26 @@ final class manager_client_test extends \advanced_testcase {
         $this->assertSame(['user_id' => 42, 'instance_id' => 7, 'lab_ref' => 'cisco-3x2', 'course_id' => 3], $request['body']);
     }
 
+    public function test_session_launch_captures_the_moodle_request_address(): void {
+        global $CFG;
+        $CFG->getremoteaddrconf = GETREMOTEADDR_SKIP_DEFAULT;
+        $this->manager->with_info(['slot-history']);
+        $this->manager->on('POST', '/api/v1/sessions', 201, fake_manager::session('queued'));
+
+        $server = $_SERVER;
+        try {
+            $_SERVER['REMOTE_ADDR'] = '2001:db8::42';
+            $this->client->create_session(42, 7, 3, 'cisco-3x2');
+            unset($_SERVER['REMOTE_ADDR']);
+            $this->client->create_session(42, 7, 3, 'cisco-3x2');
+        } finally {
+            $_SERVER = $server;
+        }
+        [$withip, $withoutip] = $this->manager->requests_to('POST', '/api/v1/sessions');
+        $this->assertSame('2001:db8::42', $withip['body']['launch_ip']);
+        $this->assertArrayNotHasKey('launch_ip', $withoutip['body']);
+    }
+
     public function test_find_session_returns_null_when_the_user_never_had_one(): void {
         $this->manager->on('GET', '/api/v1/sessions', 404, ['error' => 'session_not_found', 'message' => 'No session']);
 

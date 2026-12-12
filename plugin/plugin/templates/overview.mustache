@@ -23,6 +23,8 @@
     * openurl - URL of the full screen lab page
     * isdemo - the activity has no reference lab yet, the lab page shows a demo lab
     * courselabsurl - URL of the labs page of the course for teachers who can observe, empty for others
+    * wipeurl - URL that shows the wipe confirmation for eligible users, empty for others
+    * wipeconfirmation - optional confirmation with the cancel URL and the core/single_button context
     * previewjson - JSON {topology, source} of the reference lab for the small scheme, empty to show none
     * introhtml - formatted activity description (the assignment), shown under the lab; empty to show none
 
@@ -48,6 +50,15 @@
     <p class="text-muted small mb-0 flex-grow-1">{{#str}}demonotice, mod_gns3lab{{/str}}</p>
     {{/isdemo}}
 </div>
+{{#wipeconfirmation}}
+<div class="alert alert-warning">
+    <p>{{#str}}wipeconfirm, mod_gns3lab{{/str}}</p>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <a class="btn btn-secondary" href="{{cancelurl}}">{{#str}}cancel{{/str}}</a>
+        {{#confirmbutton}}{{> core/single_button }}{{/confirmbutton}}
+    </div>
+</div>
+{{/wipeconfirmation}}
 {{#previewjson}}
 <figure class="gns3lab-preview" id="{{uniqid}}-preview" data-json="{{previewjson}}" hidden>
     <svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{{#str}}topology, mod_gns3lab{{/str}}" preserveAspectRatio="xMidYMid meet">

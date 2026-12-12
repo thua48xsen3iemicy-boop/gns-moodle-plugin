@@ -63,7 +63,7 @@ class overview implements renderable, templatable {
         $isdemo = $nolab || !manager_client::is_configured();
         $canwipe = !$isdemo && purges::can_wipe($this->cm->context, \core\di::get(manager_client::class));
         return [
-            // The student's own "Wipe": the confirmation page comes first (view.php, action=wipe).
+            // Show the wipe confirmation on the activity page (view.php, action=wipe).
             'wipeurl' => $canwipe
                 ? (new url('/mod/gns3lab/view.php', ['id' => $this->cm->id, 'action' => 'wipe']))->out(false) : '',
             'openurl' => (new url('/mod/gns3lab/lab.php', ['id' => $this->cm->id]))->out(false),

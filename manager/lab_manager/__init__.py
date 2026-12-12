@@ -1,4 +1,4 @@
 """Lab Manager: allocates Lab Slot LXCs in Proxmox and runs student labs on them."""
 
-VERSION = "0.52.1"
+VERSION = "0.54.0"
 

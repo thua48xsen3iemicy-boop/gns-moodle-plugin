@@ -165,7 +165,8 @@ class Store:
     # ------------------------------------------------------------------ sessions
     async def create_session(self, *, site, user_id, instance_id, course_id, lab_ref, max_duration,
                              student_key, resources, lab_def=None, definition=None, ticket_factory=None, mode=None, library_lab_id=None,
-                             busy_cpus=0, ticket_images=None, checks=None, checks_def=None, checks_error=None, vars_factory=None):
+                             busy_cpus=0, ticket_images=None, checks=None, checks_def=None, checks_error=None, vars_factory=None,
+                             launch_ip=None):
         """Returns (session, created). Idempotent: an existing live session is returned as is.
 
         busy_cpus: CPUs the lab's nodes keep busy all the time (images.busy_cpus), counted from the current image
@@ -264,14 +265,14 @@ class Store:
                         "INSERT INTO sessions (id, site, user_id, instance_id, course_id, lab_ref, lab_def,"
                         " workspace_id, student_key, project_id, project_name, resources,"
                         " status, stage, status_message, max_duration, mode, library_lab_id,"
-                        " checks, checks_def, checks_error)"
+                        " checks, checks_def, checks_error, launch_ip)"
                         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', 'wait_slot', %s, %s, %s, %s,"
-                        " %s, %s, %s)",
+                        " %s, %s, %s, %s)",
                         (sid, site, user_id, instance_id, course_id, lab_ref, lab_def, ws["id"], student_key,
                          project_id, name, Jsonb(session_resources) if session_resources else None,
                          "Ожидание свободного слота…", max_duration, mode, library_lab_id,
                          Jsonb(checks) if checks is not None else None, checks_def,
-                         Jsonb(checks_error) if checks_error is not None else None),
+                         Jsonb(checks_error) if checks_error is not None else None, launch_ip),
                     )
                     await self._event(conn, sid, None, "session_created", {"lab_ref": lab_ref, "lab_def": lab_def})
                 return await self.session(sid), True
@@ -361,6 +362,26 @@ class Store:
                 (site,),
             )
             return await cur.fetchall()
+
+    async def slot_history(self, site, limit, offset, *, user_ids=None):
+        """Sessions that reached a running slot, optionally filtered before pagination."""
+        if user_ids == []:
+            return [], 0
+        where = " WHERE site = %s AND started_at IS NOT NULL AND slot_vmid IS NOT NULL"
+        params = (site,)
+        if user_ids is not None:
+            where += " AND user_id = ANY(%s::bigint[])"
+            params += (user_ids,)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT count(*) AS total FROM sessions" + where, params)
+            total = (await cur.fetchone())["total"]
+            cur = await conn.execute(
+                "SELECT id AS session_id, user_id, instance_id, course_id, library_lab_id, lab_ref, lab_def, mode,"
+                " slot_vmid, status, stage, started_at, host(launch_ip) AS launch_ip FROM sessions" + where +
+                " ORDER BY started_at DESC, id DESC LIMIT %s OFFSET %s",
+                (*params, limit, offset),
+            )
+            return await cur.fetchall(), total
 
     async def session(self, sid, site=None):
         async with self.pool.connection() as conn:

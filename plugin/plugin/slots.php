@@ -29,9 +29,93 @@ use mod_gns3lab\local\live_slots;
 use mod_gns3lab\local\manager_client;
 use mod_gns3lab\local\manager_exception;
 
-// The external page checks moodle/site:config.
-admin_externalpage_setup('gns3labslots');
+$view = optional_param('view', '', PARAM_ALPHA);
+$history = $view === 'history';
+$directories = $view === 'directories';
+$report = $history || $directories;
+$page = max(0, min(optional_param('page', 0, PARAM_INT), intdiv(2147483647, live_slots::PAGE_SIZE)));
+$query = $directories ? \core_text::substr(trim(optional_param('q', '', PARAM_TEXT)), 0, 100) : '';
+$cohortid = $report ? max(0, optional_param('cohort', 0, PARAM_INT)) : 0;
+
+// The external page checks moodle/site:config for all three views.
+$params = $report ? ['view' => $view] : [];
+if ($query !== '') {
+    $params['q'] = $query;
+}
+if ($cohortid) {
+    $params['cohort'] = $cohortid;
+}
+admin_externalpage_setup('gns3labslots', '', $params);
 $pageurl = new \core\url('/mod/gns3lab/slots.php');
+$cohortparam = $cohortid ? ['cohort' => $cohortid] : [];
+$navigation = [
+    'live' => $pageurl->out(false),
+    'history' => (new \core\url($pageurl, ['view' => 'history'] + $cohortparam))->out(false),
+    'directories' => (new \core\url($pageurl, ['view' => 'directories'] + $cohortparam))->out(false),
+    'showlive' => !$report,
+    'showhistory' => $history,
+    'showdirectories' => $directories,
+];
+
+if ($report) {
+    $PAGE->set_cacheable(false);
+    $context = [
+        'showhistory' => $history,
+        'showdirectories' => $directories,
+        'rows' => [],
+        'warning' => '',
+        'paging' => '',
+        'query' => $query,
+        'searchurl' => $pageurl->out(false),
+        'view' => $view,
+        'filtered' => $query !== '' || $cohortid > 0,
+        'reseturl' => (new \core\url($pageurl, ['view' => $view]))->out(false),
+    ];
+    if (!manager_client::is_configured()) {
+        $context['warning'] = get_string('liveslotsnomanager', 'gns3lab');
+    } else {
+        $client = \core\di::get(manager_client::class);
+        $feature = $history ? live_slots::HISTORY : live_slots::DIRECTORIES;
+        try {
+            $info = $client->get_info();
+            if ($info->failed) {
+                $context['warning'] = get_string('slotreportsmanagerunavailable', 'gns3lab');
+            } else if (!in_array($feature, $info->features, true)) {
+                $context['warning'] = get_string('slotreportsnofeature', 'gns3lab');
+            } else if ($history && $cohortid && !in_array(live_slots::HISTORY_USERS, $info->features, true)) {
+                $context['warning'] = get_string('slotcohortfilterunavailable', 'gns3lab');
+            } else {
+                $groupfilter = $directories || in_array(live_slots::HISTORY_USERS, $info->features, true);
+                $members = live_slots::cohort_users($cohortid);
+                $result = $history
+                    ? live_slots::history($client, $page, $members)
+                    : live_slots::directories($client, $page, $query, $members);
+                $context['showfilter'] = $groupfilter;
+                $context['cohortoptions'] = $groupfilter ? live_slots::cohort_options($cohortid) : [];
+                $context['rows'] = $result['rows'];
+                $context['hasrows'] = (bool) $result['rows'];
+                $context['totalsize'] = $result['totalsize'] ?? null;
+                $context['missingsizes'] = $result['missingsizes'] ?? 0;
+                $context['paging'] = $OUTPUT->paging_bar(
+                    $result['total'],
+                    $result['page'],
+                    live_slots::PAGE_SIZE,
+                    new \core\url($pageurl, $params)
+                );
+            }
+        } catch (manager_exception $e) {
+            $context['warning'] = $e->remotecode === 'student_directories_unavailable'
+                ? get_string('slotdirectoriesunavailable', 'gns3lab')
+                : get_string('liveslotsunreachable', 'gns3lab', $e->getMessage());
+        }
+    }
+
+    echo $OUTPUT->header();
+    echo $OUTPUT->render_from_template('mod_gns3lab/slots_navigation', $navigation);
+    echo $OUTPUT->render_from_template('mod_gns3lab/slot_reports', $context);
+    echo $OUTPUT->footer();
+    return;
+}
 
 $stop = optional_param('stop', '', PARAM_ALPHANUMEXT);
 $confirm = optional_param('confirm', 0, PARAM_BOOL);
@@ -93,5 +177,6 @@ if (!manager_client::is_configured()) {
 
 echo $OUTPUT->header();
 echo \mod_gns3lab\local\maintenance::notification();
+echo $OUTPUT->render_from_template('mod_gns3lab/slots_navigation', $navigation);
 echo $OUTPUT->render_from_template('mod_gns3lab/slots', $context);
 echo $OUTPUT->footer();

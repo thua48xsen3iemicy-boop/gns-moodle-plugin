@@ -7,12 +7,14 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from ipaddress import ip_address
+from typing import Annotated
 
 import psycopg
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import VERSION, checks as checks_mod, labdef, labs as labs_mod, labvars
@@ -64,7 +66,21 @@ class SessionCreate(Strict):
     course_id: int | None = Field(default=None, ge=0)
     options: SessionOptions | None = None
     client: ClientInfo | None = None
+    launch_ip: str | None = Field(default=None, max_length=45)
     checks: dict | None = None  # gns3lab.checks/1 of the activity (CONTRACTS 2.9), not part of lab_def
+
+    @field_validator("launch_ip")
+    @classmethod
+    def valid_launch_ip(cls, value):
+        if value is None:
+            return None
+        if "%" in value:
+            raise ValueError("IP addresses cannot include scope IDs")
+        return str(ip_address(value))
+
+
+class SlotHistoryFilter(Strict):
+    user_ids: list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]] = Field(max_length=100000)
 
 
 class LabValidate(Strict):
@@ -484,7 +500,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
         features = ["consoles", "observer", "resume", "facts", "checks", "check-scripts", "check-script-needs", "forecast",
                     "activity-checks",
                     "purge",
-                    "maintenance", "iso", "live-sessions", "console-activity"]
+                    "maintenance", "iso", "live-sessions", "console-activity", "slot-history", "student-directories", "slot-history-users"]
         body = {"schema": "gns3lab.info/1", "version": VERSION, "session_schemas": ["gns3lab.session/1"],
                 "options": list(OPTIONS), "features": features}
         if settings.images is not None:
@@ -607,6 +623,47 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
                               created_at=iso_or_none(s["created_at"])) for s in rows],
         }
 
+    async def slot_history_page(site, limit, offset, user_ids=None):
+        rows, total = await store.slot_history(site.slug, limit, offset, user_ids=user_ids)
+        return {"total": total, "sessions": [
+            dict(row, started_at=iso_or_none(row["started_at"])) for row in rows
+        ]}
+
+    @app.get("/api/v1/slot-history")
+    async def slot_history(site=Depends(site_of), limit: int = Query(50, ge=1, le=100),
+                           offset: int = Query(0, ge=0, le=2**31 - 1)):
+        return await slot_history_page(site, limit, offset)
+
+    @app.post("/api/v1/slot-history")
+    async def filtered_slot_history(body: SlotHistoryFilter, site=Depends(site_of),
+                                    limit: int = Query(50, ge=1, le=100),
+                                    offset: int = Query(0, ge=0, le=2**31 - 1)):
+        return await slot_history_page(site, limit, offset, body.user_ids)
+
+    @app.get("/api/v1/student-directories")
+    async def student_directories(site=Depends(site_of)):
+        # One node can read the shared inventory. Prefer a node that also reports sizes.
+        fallback = None
+        try:
+            async with asyncio.timeout(8):
+                for node in await services.pve.online_nodes():
+                    try:
+                        inventory = await services.agent.student_directories(node, site.slug)
+                    except AgentError:
+                        continue
+                    if inventory is None:
+                        continue
+                    rows, has_sizes = inventory
+                    if has_sizes:
+                        return {"directories": rows}
+                    fallback = rows
+        except (PveError, TimeoutError):
+            pass
+        if fallback is not None:
+            return {"directories": fallback}
+        raise ApiError(503, "student_directories_unavailable",
+                       "No online node agent could list student directories on CephFS")
+
     @app.post("/api/v1/sessions")
     async def create_session(body: SessionCreate, site=Depends(site_of)):
         for _ in range(2):
@@ -697,7 +754,7 @@ def create_app(services: Services, *, run_orchestrator=True) -> FastAPI:
             course_id=body.course_id, lab_ref=body.lab_ref, max_duration=max_duration,
             student_key=key, resources=resources, mode=mode, library_lab_id=body.library_lab_id,
             lab_def=lab_def, definition=checked.definition if checked else None, busy_cpus=busy, ticket_images=ticket_images,
-            checks=checks, checks_def=checks_def, checks_error=checks_error,
+            checks=checks, checks_def=checks_def, checks_error=checks_error, launch_ip=body.launch_ip,
             # The values of a new project are drawn before its ticket is built (labvars.py): the steps take them
             vars_factory=(lambda: labvars.generate(checked.definition)) if checked else None,
             ticket_factory=lambda pid, name, values: (
