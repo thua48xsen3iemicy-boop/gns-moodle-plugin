@@ -11,8 +11,10 @@ import json
 import socket
 import threading
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import anyio
 import pytest
 from api import console, labs
 from api.lifecycle import Lifecycle
@@ -795,7 +797,25 @@ def test_bridge_ends_cleanly_when_the_browser_is_gone_while_the_screen_sends():
     assert ws.sent == []
 
 
-def test_cancelling_the_handler_leaves_no_task_and_no_socket():
+def test_cancelled_websocket_accept_closes_upstream(monkeypatch):
+    monkeypatch.setenv("SLOT_API_TOKEN", "test-token")
+    node = {"status": "started", "console_type": "vnc", "console": 5900}
+    client = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(status_code=200, json=lambda: node)))
+    ws = SimpleNamespace(
+        headers={"sec-websocket-protocol": "lab-slot, bearer.test-token"},
+        query_params={},
+        app=SimpleNamespace(state=SimpleNamespace(gns3_http=client)),
+        accept=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    writer = Mock()
+    monkeypatch.setattr(asyncio, "open_connection", AsyncMock(return_value=(None, writer)))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(console.console_ws(ws, uuid4(), uuid4()))
+    writer.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("cancel_scope", [False, True], ids=["asyncio", "anyio"])
+def test_cancelling_the_handler_leaves_no_task_and_no_socket(cancel_scope):
     async def scenario():
         eof = asyncio.Event()
 
@@ -807,16 +827,23 @@ def test_cancelling_the_handler_leaves_no_task_and_no_socket():
         server = await asyncio.start_server(handler, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        bridge = asyncio.create_task(console.bridge_vnc(FakeWebSocket(), reader, writer))
-        await asyncio.sleep(0.05)
-        bridge.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await bridge
-        assert writer.is_closing()
-        assert bridge_tasks() == []
-        await asyncio.wait_for(eof.wait(), 3)
-        server.close()
-        await server.wait_closed()
+        async with server:
+            ws = FakeWebSocket()
+            if cancel_scope:
+                # Starlette cancels the connection scope when the client exits.
+                with anyio.CancelScope() as scope:
+                    asyncio.get_running_loop().call_soon(scope.cancel)
+                    await console.bridge_vnc(ws, reader, writer)
+                assert scope.cancelled_caught
+            else:
+                bridge = asyncio.create_task(console.bridge_vnc(ws, reader, writer))
+                asyncio.get_running_loop().call_soon(bridge.cancel)
+                with pytest.raises(asyncio.CancelledError):
+                    await bridge
+            assert writer.is_closing()
+            assert bridge_tasks() == []
+            assert ws.closed_with == [1000]
+            await asyncio.wait_for(eof.wait(), 3)
 
     asyncio.run(scenario())
 
