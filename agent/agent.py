@@ -761,8 +761,12 @@ def capture_file(root, parts):
 def capture_idle(student):
     # Parse current CT configuration with the existing parser, including CTs outside
     # our VMID range: capture must not read a disk that any local CT can change.
-    for path in CONF_DIR.glob("*.conf"):
-        if not path.stem.isdecimal():
+    try:
+        configs = list(CONF_DIR.iterdir())
+    except OSError:
+        raise api_error(503, "STORAGE_UNAVAILABLE", "Cannot enumerate Proxmox configurations") from None
+    for path in configs:
+        if path.suffix != ".conf" or not path.stem.isdecimal():
             continue
         current = conf_sections(int(path.stem))[None]
         source = current.get("mp1", "").split(",", 1)[0]
@@ -791,7 +795,7 @@ def capture_qemu(args, deadline, fds=()):
 
 def capture_info(path, deadline, fds=()):
     info = json.loads(capture_qemu(["info", "-U", "--output=json", str(path)], deadline, fds))
-    if info.get("format") != "qcow2" or "data-file" in json.dumps(info.get("format-specific", {})):
+    if not isinstance(info, dict) or info.get("format") != "qcow2" or "data-file" in json.dumps(info.get("format-specific", {})):
         raise api_error(422, "CAPTURE_BASE_MISMATCH", "Expected qcow2 without an external data file")
     return info
 
@@ -806,6 +810,21 @@ def capture_hash(fd, algorithm, deadline):
     return digest.hexdigest()
 
 
+@contextmanager
+def capture_lock(directory, image):
+    # Keep a stable inode on CephFS. A local /run lock cannot exclude other hosts.
+    with student_lock("capture-" + image):
+        fd = os.open(directory / f".{image}.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise api_error(409, "STUDENT_DIR_BUSY", "Image capture is active") from None
+            yield
+        finally:
+            os.close(fd)
+
+
 def cleanup_capture_parts():
     if IMAGES_DIR is None:
         return
@@ -814,15 +833,15 @@ def cleanup_capture_parts():
         return
     validate_no_symlinks(directory)
     for path in directory.glob(".d-*.qcow2*.part"):
-        if path.is_symlink() or time.time() - path.stat().st_mtime <= CAPTURE_TIMEOUT:
+        match = re.fullmatch(r"\.(d-[0-9a-f]{12})\.qcow2(?:\.md5sum)?\.part", path.name)
+        if not match:
             continue
-        # An active operation holds this lock, even if a long-running filesystem
-        # syscall has exceeded its deadline. Never unlink another worker's file.
-        image = path.name[1:].split(".qcow2", 1)[0]
         try:
-            with student_lock("capture-" + image):
-                path.unlink(missing_ok=True)
-        except HTTPException:
+            with capture_lock(directory, match[1]):
+                info = path.lstat()
+                if stat.S_ISREG(info.st_mode) and time.time() - info.st_mtime > CAPTURE_TIMEOUT:
+                    path.unlink(missing_ok=True)
+        except (HTTPException, FileNotFoundError):
             continue
 
 
@@ -1003,16 +1022,21 @@ def capture_image(spec: Capture):
         validate_no_symlinks(CEPH_ROOT / STUDENTS_DIR)
         validate_no_symlinks(directory)
         cleanup_capture_parts()
-        with student_lock(spec.student_key), student_lock("capture-" + spec.image_file[:-6]), capture_cleanup(owned):
+        with student_lock(spec.student_key), capture_lock(directory, spec.image_file[:-6]), capture_cleanup(owned):
             capture_idle(student)
-            if target.exists() or target.is_symlink() or sidecar.exists() or sidecar.is_symlink():
+            if target.exists() or target.is_symlink() or sidecar.is_symlink():
                 raise api_error(409, "IMAGE_EXISTS", "Image file already exists")
             # Enumerate via pinned directory FD; opening the selected JSON is nofollow too.
             project = capture_project(spec.student_key, spec.project_id)
-            nodes = project.get("topology", {}).get("nodes", [])
+            topology = project.get("topology") if isinstance(project, dict) else None
+            nodes = topology.get("nodes") if isinstance(topology, dict) else None
+            if not isinstance(nodes, list) or not all(isinstance(node, dict) for node in nodes):
+                raise ValueError("Malformed project topology")
             matching = [n for n in nodes if n.get("name") == spec.node_name and n.get("node_type") == "qemu"]
             if len(matching) != 1:
                 raise api_error(404, "CAPTURE_NODE_MISSING", "QEMU node not found in project")
+            if not isinstance(matching[0].get("node_id"), str):
+                raise ValueError("Malformed node id")
             node_id = str(uuid.UUID(matching[0]["node_id"]))
             with capture_file(directory, [spec.base_file]) as base_fd:
                 if capture_hash(base_fd, "sha256", deadline) != spec.base_sha256[7:]:
@@ -1063,8 +1087,19 @@ def capture_image(spec: Capture):
                 os.fsync(output.fileno())
             temp.chmod(0o444)
             md5temp.chmod(0o444)
-            os.link(md5temp, sidecar)
-            os.link(temp, target)  # Publication cannot replace an existing immutable image.
+            # After a crash between the links, reuse only a matching checksum.
+            try:
+                os.link(md5temp, sidecar)
+            except FileExistsError:
+                with capture_file(directory, [sidecar.name]) as fd:
+                    if os.read(fd, 33) != md5.encode("ascii"):
+                        raise api_error(409, "IMAGE_EXISTS", "Conflicting checksum already exists")
+            try:
+                os.link(temp, target)
+            except OSError:
+                if not os.path.lexists(target) and md5temp.samefile(sidecar):
+                    sidecar.unlink()
+                raise
             dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(dir_fd)

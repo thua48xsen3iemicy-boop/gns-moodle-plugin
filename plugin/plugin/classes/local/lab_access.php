@@ -65,7 +65,7 @@ class lab_access {
      * Decides whose lab the request is about and whether it is read only.
      *
      * The current user (0 or own id) needs mod/gns3lab:use. Another user needs mod/gns3lab:observe,
-     * a shared group in separate groups mode, and must be someone who can use the activity;
+     * a shared group in either groups mode, and must be someone who can use the activity;
      * such access is always read only.
      *
      * @param int $userid requested user, 0 for the current user
@@ -107,13 +107,13 @@ class lab_access {
      * sure that the users can use the activity (can_observe_user() checks it for one user).
      *
      * @param int[] $userids users who can use the activity
-     * @return int[] those of them in a group of the current user, or all of them without separate groups
+     * @return int[] those of them in a group of the current user, or all of them when groups are disabled
      */
     public function share_group(array $userids): array {
         global $USER;
 
         $groupmode = groups_get_activity_groupmode($this->cm, $this->course);
-        if (!$userids || $groupmode != SEPARATEGROUPS || has_capability('moodle/site:accessallgroups', $this->context)) {
+        if (!$userids || $groupmode == NOGROUPS || has_capability('moodle/site:accessallgroups', $this->context)) {
             return array_values($userids);
         }
         $mine = groups_get_all_groups($this->course->id, $USER->id, $this->cm->groupingid, 'g.id');

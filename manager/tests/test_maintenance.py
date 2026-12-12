@@ -111,3 +111,18 @@ async def test_a_user_stop_keeps_its_reason(tmp_path, dsn):
         await env.services.maintenance.switch_on(timedelta(0))
         await env.run()
         assert (await session(env, sid))["stop_reason"] == "user"
+
+
+async def test_maintenance_between_request_and_insert(tmp_path, dsn, monkeypatch):
+    async with make_env(tmp_path, dsn) as env:
+        create = env.services.store.create_session
+
+        async def interleave(**kwargs):
+            await env.services.maintenance.switch_on(timedelta())
+            return await create(**kwargs)
+
+        monkeypatch.setattr(env.services.store, "create_session", interleave)
+        response = await start(env)
+        assert response.status_code == 503
+        assert response.json()["maintenance"]["state"] == "active"
+        assert not await env.services.store.live_sessions()

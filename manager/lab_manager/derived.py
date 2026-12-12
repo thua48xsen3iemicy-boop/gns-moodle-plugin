@@ -12,7 +12,7 @@ from . import revisions
 from .agent_client import AgentError, AgentUncertain
 from .slot_client import SlotError
 from .ownership import command_scope
-from .store import Fenced
+from .store import Fenced, check_admission
 
 log = logging.getLogger(__name__)
 
@@ -163,6 +163,7 @@ class DerivedImages:
                         nodes=[{'name': name, 'reason': 'SESSION_STOPPED'} for name in unsafe])
         async with self.store.pool.connection() as conn, conn.transaction():
             await conn.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (session['student_key'],))
+            await check_admission(conn, capture=True)
             existing = await conn.execute('SELECT * FROM image_captures WHERE session_id = %s FOR UPDATE', (session['id'],))
             previous = await existing.fetchone()
             if previous and previous['state'] != 'failed':

@@ -119,3 +119,10 @@ def test_project_id_must_be_canonical_uuid(project, pid):
 def test_capability(project):
     client, *_ = project
     assert client.get('/capabilities').json()['projects_delete'] is True
+
+
+def test_delete_requires_config_directory(project, monkeypatch):
+    client, student, pid, _, conf = project
+    monkeypatch.setattr(agent, 'CONF_DIR', conf / 'offline')
+    assert client.delete(url(pid)).status_code == 503
+    assert (student / pid).is_dir()

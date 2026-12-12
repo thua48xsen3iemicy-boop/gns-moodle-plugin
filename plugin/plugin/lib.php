@@ -296,7 +296,7 @@ function gns3lab_update_grades(stdClass $gns3lab, int $userid = 0, bool $nullifn
     $instance = gns3lab_lock_grading((int) $gns3lab->id);
     $instance->cmidnumber = $gns3lab->cmidnumber ?? null;
     if ((int) $instance->grade === 0) {
-        gns3lab_grade_item_update($instance);
+        $result = gns3lab_grade_item_update($instance);
     } else {
         $grades = gns3lab_get_user_grades($instance, $userid);
         $clear = $userid && $nullifnone ? [$userid] : [];
@@ -311,7 +311,15 @@ function gns3lab_update_grades(stdClass $gns3lab, int $userid = 0, bool $nullifn
         foreach ($clear as $id) {
             $grades[$id] ??= (object) ['userid' => $id, 'rawgrade' => null, 'feedback' => ''];
         }
-        gns3lab_grade_item_update($instance, $grades ?: null);
+        $result = gns3lab_grade_item_update($instance, $grades ?: null);
+    }
+    if ($result === GRADE_UPDATE_OK) {
+        // The activity lock also covers new graded runs and changes of grading revision.
+        $where = ['gns3labid' => $instance->id, 'gradepending' => 1];
+        if ($userid) {
+            $where['userid'] = $userid;
+        }
+        $DB->set_field('gns3lab_check_runs', 'gradepending', 0, $where);
     }
     $transaction->allow_commit();
 }

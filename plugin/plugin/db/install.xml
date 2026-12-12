@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="mod/gns3lab/db" VERSION="20261202" COMMENT="XMLDB file for Moodle mod_gns3lab"
+<XMLDB PATH="mod/gns3lab/db" VERSION="20261212" COMMENT="XMLDB file for Moodle mod_gns3lab"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xsi:noNamespaceSchemaLocation="../../../lib/xmldb/xmldb.xsd"
 >
@@ -142,6 +142,7 @@
         <FIELD NAME="checksdef" TYPE="char" LENGTH="80" NOTNULL="false" SEQUENCE="false" COMMENT="checks_def of the description the run was graded by"/>
         <FIELD NAME="trial" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="A teacher's trial run in their own lab: no attempt, no grade"/>
         <FIELD NAME="checksrevision" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Grading revision of the activity at the time of the request"/>
+        <FIELD NAME="gradepending" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Gradebook delivery still required"/>
       </FIELDS>
       <KEYS>
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>

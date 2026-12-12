@@ -328,5 +328,14 @@ function xmldb_gns3lab_upgrade($oldversion): bool {
         upgrade_mod_savepoint(true, 2026120202, 'gns3lab');
     }
 
+    if ($oldversion < 2026121200) {
+        $table = new xmldb_table('gns3lab_check_runs');
+        $field = new xmldb_field('gradepending', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0', 'checksrevision');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        upgrade_mod_savepoint(true, 2026121200, 'gns3lab');
+    }
+
     return true;
 }

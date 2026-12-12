@@ -163,3 +163,44 @@ def test_cleanup_stale_parts_skips_active_operations(capture):
         assert stale.exists()
     agent.cleanup_capture_parts()
     assert not stale.exists()
+
+
+def test_capture_requires_config_directory(capture, monkeypatch):
+    client, body, images, _, conf = capture
+    monkeypatch.setattr(agent, 'CONF_DIR', conf / 'offline')
+    assert client.post('/images/capture', json=body).status_code == 503
+    assert not (images / body['image_file']).exists()
+
+
+@pytest.mark.parametrize('project', [[], {'topology': None}, {'topology': {'nodes': [None]}}])
+def test_bad_project_metadata(capture, project):
+    client, body, _, disk, _ = capture
+    (disk.parents[3] / 'lab.gns3').write_text(json.dumps(project))
+    assert client.post('/images/capture', json=body).status_code == 422
+
+
+def test_cleanup_respects_remote_capture(capture, monkeypatch, tmp_path):
+    _, body, images, *_ = capture
+    part = images / ('.' + body['image_file'] + '.part')
+    part.touch()
+    os.utime(part, (1, 1))
+    with agent.capture_lock(images, body['image_file'][:-6]):
+        monkeypatch.setattr(agent, 'LOCK_DIR', tmp_path / 'other-host')
+        agent.cleanup_capture_parts()
+        assert part.exists()
+
+
+def test_retry_after_failed_image_link(capture, monkeypatch):
+    client, body, images, *_ = capture
+    link = os.link
+
+    def fail_image(src, dst):
+        if dst.name == body['image_file']:
+            raise OSError('storage unavailable')
+        link(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'link', fail_image)
+        assert client.post('/images/capture', json=body).status_code == 503
+    assert not (images / (body['image_file'] + '.md5sum')).exists()
+    assert client.post('/images/capture', json=body).status_code == 200

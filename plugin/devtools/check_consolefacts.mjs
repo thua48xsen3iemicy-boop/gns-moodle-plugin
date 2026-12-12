@@ -743,7 +743,7 @@ check('MikroTik RouterOS: own snippets by guest or disk image, no IOS prompt', (
     const set = snippetSet(m.nodes.get('r1'));
     assert.equal(set.kind, 'routeros');
     assert.ok(set.items.every(item => item.cmd.startsWith('/') && item.typed.startsWith('\x03')));
-    assert.deepEqual(set.defaults, ['ros_ipaddr', 'ros_iface', 'ros_export', 'ros_route', 'ros_ospfnei']);
+    assert.deepEqual(set.defaults, ['ros_ipaddr', 'ros_iface', 'ros_identity', 'ros_export', 'ros_route', 'ros_ospfnei']);
     assert.equal(set.items.find(item => item.id === 'ros_ping').insertOnly, true);
     // Every snippet has its description in both languages.
     for (const lang of ['en', 'ru']) {

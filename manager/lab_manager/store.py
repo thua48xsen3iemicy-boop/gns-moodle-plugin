@@ -27,6 +27,21 @@ SESSION_FIELDS = {
 }
 
 
+class MaintenanceActive(RuntimeError):
+    pass
+
+
+async def check_admission(conn, *, capture=False):
+    # SHARE conflicts with maintenance INSERT/UPDATE even when no row exists.
+    # Concurrent admissions remain compatible until their transactions commit.
+    await conn.execute("LOCK TABLE maintenance IN SHARE MODE")
+    query = "SELECT 1 FROM maintenance"
+    if capture:
+        query += " WHERE starts_at <= clock_timestamp()"
+    if await (await conn.execute(query)).fetchone():
+        raise MaintenanceActive()
+
+
 class CaptureConflict(RuntimeError):
     pass
 
@@ -174,6 +189,7 @@ class Store:
             try:
                 async with self.pool.connection() as conn, conn.transaction():
                     await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (student_key,))
+                    await check_admission(conn)
                     active = await conn.execute("SELECT 1 FROM image_captures WHERE student_key = %s AND state = 'running'", (student_key,))
                     if await active.fetchone():
                         raise CaptureConflict("Workspace capture is running")

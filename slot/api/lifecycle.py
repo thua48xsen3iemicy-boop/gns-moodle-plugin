@@ -4,6 +4,7 @@ import asyncio
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -240,20 +241,10 @@ class Lifecycle:
                         },
                     )
                     self.save("operation", op["operation_id"], op)
-                    lab = self.get("lab", op["project_id"])
-                    if lab:
-                        self.update(lab, "FAILED", "interrupted", error=op["error"])
+                    self._recover(op["project_id"], op["error"])
             for lab in self.all("lab"):
                 if lab["state"] not in ("STOPPED", "FAILED"):
-                    self.update(
-                        lab,
-                        "FAILED",
-                        "restart_requires_resume",
-                        error={
-                            "code": "SERVICE_RESTART",
-                            "message": "Explicit resume required to reacquire lock and recheck readiness",
-                        },
-                    )
+                    self._recover(lab["project_id"])
             self.l1 = Keepalives(self)
             self.monitor = asyncio.create_task(self.watch())
             self.facts = Facts(self)
@@ -359,6 +350,38 @@ class Lifecycle:
             raise HTTPException(404, "Unknown operation")
         return self.present(op)
 
+    @staticmethod
+    def _try_project_lock(pid):
+        if not pid or Path(pid).name != pid or pid == "..":
+            raise OSError("Invalid project id")
+        root = Path(os.getenv("SLOT_PROJECT_LOCK_DIR", "/opt/gns3/projects/.slot-locks"))
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(root / (pid + ".lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        handle = os.fdopen(fd, "a")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            return None
+        except OSError:
+            handle.close()
+            raise
+        return handle
+
+    def _recover(self, pid, interrupted=None):
+        handle = self._try_project_lock(pid)
+        if handle is None:
+            return  # Another slot is still responsible for this project.
+        with handle:
+            lab = self.get("lab", pid)
+            if lab and interrupted:
+                self.update(lab, "FAILED", "interrupted", error=interrupted)
+            elif lab and lab["state"] not in ("STOPPED", "FAILED"):
+                self.update(lab, "FAILED", "restart_requires_resume", error={
+                    "code": "SERVICE_RESTART",
+                    "message": "Explicit resume required to reacquire lock and recheck readiness",
+                })
+
     def submit(self, action, pid=None, ticket=None, node_id=None, key=None):
         ticket_data = ticket.model_dump(mode="json") if ticket else None
         fingerprint = hashlib.sha256(
@@ -462,24 +485,9 @@ class Lifecycle:
         # Shared project directory lock coordinates cooperating Slot services on CephFS.
         newly_locked = pid not in self.project_locks
         if newly_locked:
-            root = Path(
-                os.getenv("SLOT_PROJECT_LOCK_DIR", "/opt/gns3/projects/.slot-locks")
-            )
-            root.mkdir(parents=True, exist_ok=True, mode=0o700)
-            handle = (root / (pid + ".lock")).open("a")
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as exc:
-                handle.close()
-                if isinstance(exc, BlockingIOError):
-                    raise HTTPException(
-                        409,
-                        {
-                            "code": "PROJECT_LOCKED",
-                            "message": "Project locked by another slot",
-                        },
-                    ) from exc
-                raise
+            handle = self._try_project_lock(pid)
+            if handle is None:
+                raise HTTPException(409, {"code": "PROJECT_LOCKED", "message": "Project locked by another slot"})
             self.project_locks[pid] = handle
         previous_state = lab.get("state", "FAILED")
         lab["generation"] = lab.get("generation", 0) + 1
@@ -547,7 +555,7 @@ class Lifecycle:
             if op["status"] == "RUNNING" and (op.get("action") != "shutdown" or op["project_id"] != pid or op["node_id"] == node_id):
                 raise HTTPException(409, {"code": "OPERATION_IN_PROGRESS", "message": "Conflicting slot operation"})
         lab = self.get("lab", pid)
-        if not lab or lab["state"] != "READY":
+        if not lab or lab["state"] != "READY" or pid not in self.project_locks:
             raise HTTPException(409, {"code": "INVALID_TRANSITION", "message": "Shutdown requires a READY laboratory"})
         lab["shutdown_nodes"] = sorted(set(lab.get("shutdown_nodes", [])) - {node_id})
         lab["generation"] = lab.get("generation", 0) + 1
@@ -596,14 +604,20 @@ class Lifecycle:
         finally:
             # This is a node operation, not a failed laboratory lifecycle. A guest
             # refusing shutdown must leave the other devices and lab running.
-            lab = self.get("lab", pid)
-            if lab:
-                lab["generation"] = lab.get("generation", 0) + 1
-                if op["status"] == "SUCCEEDED":
-                    lab["shutdown_nodes"] = sorted(set(lab.get("shutdown_nodes", [])) | {node_id})
-                if node:
-                    lab["nodes"] = [node if n.get("node_id") == node_id else n for n in lab.get("nodes", [])]
-                self.save("lab", pid, lab)
+            try:
+                lab = self.get("lab", pid)
+                if lab:
+                    lab["generation"] = lab.get("generation", 0) + 1
+                    if op["status"] == "SUCCEEDED":
+                        lab["shutdown_nodes"] = sorted(set(lab.get("shutdown_nodes", [])) | {node_id})
+                    if node:
+                        lab["nodes"] = [node if n.get("node_id") == node_id else n for n in lab.get("nodes", [])]
+                    self.save("lab", pid, lab)
+            except OSError:
+                # Never leave a phantom RUNNING operation in local SQLite.
+                op.pop("result", None)
+                op.update(status="FAILED", error={"code": "FILESYSTEM_ERROR",
+                                                  "message": "Could not persist shutdown state"})
             op.update(updated_at=time.time(), nodes=[node] if node else [])
             self.save("operation", op["operation_id"], op)
 
@@ -619,7 +633,7 @@ class Lifecycle:
             if op["status"] == "RUNNING":
                 raise HTTPException(409, {"code": "OPERATION_IN_PROGRESS", "message": "Conflicting slot operation"})
         lab = self.get("lab", pid)
-        if not lab or lab["state"] != "READY":
+        if not lab or lab["state"] != "READY" or pid not in self.project_locks:
             raise HTTPException(409, {"code": "INVALID_TRANSITION", "message": "An ISO image requires a READY laboratory"})
         if not iso.enabled():
             raise HTTPException(409, {"code": "NOT_SUPPORTED", "message": "xorriso is not installed on the slot"})
@@ -1082,50 +1096,56 @@ class Lifecycle:
     async def watch(self):
         while True:
             await asyncio.sleep(float(os.getenv("SLOT_MONITOR_INTERVAL", "10")))
-            for lab in self.all("lab"):
-                if lab["state"] != "READY":
-                    continue
-                if any(op.get("action") == "shutdown" and op["status"] == "RUNNING" and op["project_id"] == lab["project_id"]
-                       for op in self.all("operation")):
-                    continue
-                try:
-                    nodes = uplink.visible_nodes(
-                        lab["ticket"], await self.api("GET", f"projects/{lab['project_id']}/nodes")
+            try:
+                await self._monitor_once()
+            except (OSError, sqlite3.Error):
+                logging.exception("Cannot read or persist monitor state, retrying next interval")
+
+    async def _monitor_once(self):
+        for lab in self.all("lab"):
+            if lab["state"] != "READY" or lab["project_id"] not in self.project_locks:
+                continue
+            if any(op.get("action") == "shutdown" and op["status"] == "RUNNING" and op["project_id"] == lab["project_id"]
+                   for op in self.all("operation")):
+                continue
+            try:
+                nodes = uplink.visible_nodes(
+                    lab["ticket"], await self.api("GET", f"projects/{lab['project_id']}/nodes")
+                )
+                shutdown_nodes = set(lab.get("shutdown_nodes", []))
+                if {n["name"] for n in nodes} != {
+                    n["name"] for n in lab["ticket"]["nodes"]
+                } or any(n.get("status") != "started" and not (
+                    n.get("node_type") == "qemu" and n.get("status") == "stopped"
+                    and n["node_id"] in shutdown_nodes
+                ) for n in nodes):
+                    raise RuntimeError("Required node stopped or missing")
+                specs = {s["name"]: s for s in lab["ticket"]["nodes"]}
+                for node in nodes:
+                    if node.get("status") == "stopped":
+                        continue  # Only a successful shutdown operation permits this state.
+                    await self.provision(lab, node, specs[node["name"]], False)
+                # A request may have started an operation while checks were awaiting IO.
+                current = self.get("lab", lab["project_id"])
+                if current["state"] == "READY" and current.get(
+                    "generation"
+                ) == lab.get("generation"):
+                    lab["nodes"] = nodes
+                    lab["shutdown_nodes"] = sorted(shutdown_nodes - {
+                        n["node_id"] for n in nodes if n.get("status") == "started"
+                    })
+                    self.save("lab", lab["project_id"], lab)
+            except Exception as exc:  # noqa: BLE001 - persist failures at the background-task boundary.
+                current = self.get("lab", lab["project_id"])
+                if current["state"] == "READY" and current.get(
+                    "generation"
+                ) == lab.get("generation"):
+                    self.update(
+                        lab,
+                        "FAILED",
+                        "monitor",
+                        error={"code": type(exc).__name__, "message": str(exc)},
                     )
-                    shutdown_nodes = set(lab.get("shutdown_nodes", []))
-                    if {n["name"] for n in nodes} != {
-                        n["name"] for n in lab["ticket"]["nodes"]
-                    } or any(n.get("status") != "started" and not (
-                        n.get("node_type") == "qemu" and n.get("status") == "stopped"
-                        and n["node_id"] in shutdown_nodes
-                    ) for n in nodes):
-                        raise RuntimeError("Required node stopped or missing")
-                    specs = {s["name"]: s for s in lab["ticket"]["nodes"]}
-                    for node in nodes:
-                        if node.get("status") == "stopped":
-                            continue  # Only a successful shutdown operation permits this state.
-                        await self.provision(lab, node, specs[node["name"]], False)
-                    # A request may have started an operation while checks were awaiting IO.
-                    current = self.get("lab", lab["project_id"])
-                    if current["state"] == "READY" and current.get(
-                        "generation"
-                    ) == lab.get("generation"):
-                        lab["nodes"] = nodes
-                        lab["shutdown_nodes"] = sorted(shutdown_nodes - {
-                            n["node_id"] for n in nodes if n.get("status") == "started"
-                        })
-                        self.save("lab", lab["project_id"], lab)
-                except Exception as exc:  # noqa: BLE001 - persist failures at the background-task boundary.
-                    current = self.get("lab", lab["project_id"])
-                    if current["state"] == "READY" and current.get(
-                        "generation"
-                    ) == lab.get("generation"):
-                        self.update(
-                            lab,
-                            "FAILED",
-                            "monitor",
-                            error={"code": type(exc).__name__, "message": str(exc)},
-                        )
 
     async def close(self):
         self.claimed = False

@@ -153,8 +153,8 @@ def test_failures_leave_lab_running(lab, tmp_path, monkeypatch, case, code):
         (source / "big.bin").write_bytes(b"x" * 20000)
         monkeypatch.setenv("SLOT_ISO_MAX_BYTES", "10000")
     if case == "stopped":
+        client.portal.call(app.state.lifecycle.monitor.cancel)  # Isolate ISO validation from the poweroff monitor.
         nodes["SRC"]["status"] = "stopped"
-        app.state.lifecycle.get("lab", pid)  # the monitor would fail the lab; this case only looks at the operation
     app.state.lifecycle.qga = Guest(down=case == "down")
     result = wait(client, make(client, pid, nodes["SRC"], source, [nodes["W1"]]))
     assert result["status"] == "FAILED" and result["error"]["code"] == code, result
