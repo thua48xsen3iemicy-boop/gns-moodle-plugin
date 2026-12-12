@@ -20,6 +20,7 @@ from collections import deque
 from time import monotonic
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from api import lines
@@ -291,20 +292,23 @@ async def bridge_vnc(websocket: WebSocket, reader, writer):
     except (OSError, RuntimeError, WebSocketDisconnect):
         pass
     finally:
-        # Also on cancellation of the handler itself: stop the other direction and collect
-        # every task result so that none is left running or reported as never retrieved.
-        for t in tasks:
-            t.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        # An AnyIO cancel scope can interrupt every await during teardown.
+        # Start TCP close synchronously and shield only bounded cleanup.
+        for task in tasks:
+            task.cancel()
         writer.close()
-        try:
-            await writer.wait_closed()
-        except OSError:
-            pass
-        try:
-            await websocket.close()
-        except (OSError, RuntimeError, WebSocketDisconnect):
-            pass
+        with anyio.move_on_after(3, shield=True) as cleanup:
+            await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+            try:
+                await websocket.close()
+            except (OSError, RuntimeError, WebSocketDisconnect):
+                pass
+        if cleanup.cancel_called:
+            writer.transport.abort()
 
 
 @router.websocket("/v1/console/{project_id}/{node_id}")
@@ -342,7 +346,12 @@ async def console_ws(websocket: WebSocket, project_id: UUID, node_id: UUID):
     offered = offered_protocols(websocket.headers.get("sec-websocket-protocol"))
     control = console_type == "telnet" and PROTOCOL_2 in offered
     terminal_control = control and websocket.query_params.get("terminal") == "2"
-    await websocket.accept(subprotocol=PROTOCOL_2 if control else PROTOCOL)
+    try:
+        await websocket.accept(subprotocol=PROTOCOL_2 if control else PROTOCOL)
+    except BaseException:
+        # The upstream TCP socket already exists, but no bridge owns it yet.
+        writer.close()
+        raise
     if console_type == "vnc":
         await bridge_vnc(websocket, reader, writer)
         return
