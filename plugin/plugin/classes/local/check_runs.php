@@ -109,8 +109,23 @@ class check_runs {
      * @return \stdClass the row as it is now
      */
     public static function apply(\stdClass $instance, \stdClass $row, \stdClass $run): \stdClass {
-        global $DB;
+        global $CFG, $DB;
 
+        if (!in_array($row->status, self::PENDING, true)) {
+            return $row;
+        }
+        // Only the local write is serialized. The manager request has already finished.
+        require_once($CFG->dirroot . '/mod/gns3lab/lib.php');
+        $transaction = $DB->start_delegated_transaction();
+        gns3lab_lock_grading((int) $instance->id);
+        // Also serialize with the bulk timeout update in give_up_stale().
+        $DB->execute('UPDATE {gns3lab_check_runs} SET status = status WHERE id = ?', [$row->id]);
+        $row = $DB->get_record(self::TABLE, ['id' => $row->id, 'gns3labid' => $instance->id], '*', MUST_EXIST);
+        if (!in_array($row->status, self::PENDING, true) ||
+                ($row->status === 'running' && ($run->status ?? '') === 'queued')) {
+            $transaction->allow_commit();
+            return $row;
+        }
         $status = in_array($run->status ?? '', ['queued', 'running', 'done', 'failed'], true) ? $run->status : $row->status;
         $new = clone $row;
         $new->status = $status;
@@ -139,13 +154,15 @@ class check_runs {
             $finished = is_string($run->finished_at ?? null) ? strtotime($run->finished_at) : false;
             $new->timefinished = $finished ?: time();
         }
-        if ($new == $row) {
-            return $row;
+        if ($new != $row) {
+            $new->timemodified = time();
+            $new->gradepending = (int) (self::is_graded($new) && empty($new->trial));
+            $DB->update_record(self::TABLE, $new);
         }
-        $new->timemodified = time();
-        $DB->update_record(self::TABLE, $new);
-        if (self::is_graded($new) && !self::is_graded($row) && empty($new->trial)) {
-            self::update_grades($instance, (int) $row->userid);
+        $transaction->allow_commit();
+        // A failed gradebook call must leave a durable retry, even if it throws.
+        if (!empty($new->gradepending)) {
+            gns3lab_update_grades($instance, (int) $row->userid);
         }
         return $new;
     }
@@ -601,19 +618,6 @@ class check_runs {
         $top = $marks ? max($marks) : checks::DEFAULT_THRESHOLDS[0]['mark'];
         $fail = is_int($grading->fail_mark ?? null) ? $grading->fail_mark : checks::DEFAULT_FAIL_MARK;
         return [$top, $fail];
-    }
-
-    /**
-     * Updates the gradebook of one user.
-     *
-     * @param \stdClass $instance gns3lab record
-     * @param int $userid user
-     */
-    protected static function update_grades(\stdClass $instance, int $userid): void {
-        global $CFG;
-
-        require_once($CFG->dirroot . '/mod/gns3lab/lib.php');
-        gns3lab_update_grades($instance, $userid);
     }
 
     /**

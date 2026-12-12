@@ -459,7 +459,37 @@ final class checks_test extends \advanced_testcase {
         $this->read_run();
     }
 
+    public function test_late_reply_cannot_reopen_a_graded_run(): void {
+        global $DB;
+        $userid = (int) $this->student->id;
+        $queued = (object) fake_manager::check_run('queued');
+        $row = check_runs::record($this->lab, $userid, $queued->session_id, $queued, $userid);
+        $done = json_decode(json_encode(fake_manager::check_run()));
+        check_runs::apply($this->lab, $row, $done);
+        $late = check_runs::apply($this->lab, $row, (object) ['status' => 'running']);
+        $this->assertSame('done', $late->status);
+        $this->assertEquals(4, $late->mark);
+        $this->assertEquals(0, $late->gradepending);
+
+        // Simulate an interrupted delivery after the local commit.
+        $DB->set_field(check_runs::TABLE, 'gradepending', 1, ['id' => $row->id]);
+        (new \mod_gns3lab\task\sync_check_runs())->execute();
+        $this->assertEquals(0, $DB->get_field(check_runs::TABLE, 'gradepending', ['id' => $row->id]));
+    }
+
+    public function test_visible_groups_do_not_grant_observer_access(): void {
+        global $DB;
+        $DB->set_field('course', 'groupmode', VISIBLEGROUPS, ['id' => $this->course->id]);
+        rebuild_course_cache($this->course->id, true);
+        $this->assert_outside_group_denied();
+    }
+
     public function test_teacher_outside_the_group_gets_nothing(): void {
+        $this->assert_outside_group_denied();
+    }
+
+    /** Verify that a teacher without access to all groups cannot read this student. */
+    private function assert_outside_group_denied(): void {
         global $DB;
         $group = $this->getDataGenerator()->create_group(['courseid' => $this->course->id]);
         $this->getDataGenerator()->create_group_member(['groupid' => $group->id, 'userid' => $this->student->id]);

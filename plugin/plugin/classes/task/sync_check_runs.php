@@ -48,7 +48,21 @@ class sync_check_runs extends \core\task\scheduled_task {
      * Runs the task.
      */
     public function execute(): void {
-        global $DB;
+        global $CFG, $DB;
+
+        // Retry from local results even while the manager is unreachable.
+        require_once($CFG->dirroot . '/mod/gns3lab/lib.php');
+        $pending = $DB->get_records_sql(
+            "SELECT DISTINCT " . $DB->sql_concat('r.gns3labid', "'-'", 'r.userid') . " AS pair, r.gns3labid, r.userid
+               FROM {" . check_runs::TABLE . "} r
+              WHERE r.gradepending = 1"
+        );
+        foreach ($pending as $pair) {
+            $instance = $DB->get_record('gns3lab', ['id' => $pair->gns3labid]);
+            if ($instance) {
+                gns3lab_update_grades($instance, (int) $pair->userid);
+            }
+        }
 
         $now = time();
         check_runs::give_up_stale($now);
