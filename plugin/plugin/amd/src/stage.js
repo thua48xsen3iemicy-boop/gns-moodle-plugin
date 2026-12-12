@@ -425,10 +425,7 @@ export class Stage {
      */
     setLayer(layer) {
         if (!this.layers.includes(layer) || layer === this.layer) return;
-        if (layer === 'l2' || this.layer === 'l2') {
-            this.sel = null;
-            this.call('closeOverlays');
-        }
+        if (layer === 'l2' || this.layer === 'l2') this.call('closeOverlays');
         this.layer = layer;
         this.syncLayerUI();
         this.render();
@@ -512,8 +509,8 @@ export class Stage {
         if (!m) return;
         for (const k in this.L) this.L[k].textContent = '';
         this.canvas.reset();
-        if (this.sel && this.sel.kind === 'switchvlan' && (!this.canvas.l2 || !this.canvas.l2.virtuals.has(this.sel.id))) this.sel = null;
-        if (this.sel && this.sel.kind === 'segment' && !this.canvas.l2?.segments.some(p => p.id === this.sel.id)) this.sel = null;
+        if (this.sel && this.sel.kind === 'switchvlan' && (!this.canvas.logical || !this.canvas.logical.virtuals.has(this.sel.id))) this.sel = null;
+        if (this.sel && this.sel.kind === 'segment' && !this.canvas.logical?.segments.some(p => p.id === this.sel.id)) this.sel = null;
         const b = {x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity};
         this.grow = (x0, y0, x1, y1) => {
             b.x0 = Math.min(b.x0, x0);
@@ -867,7 +864,7 @@ export class Stage {
         const chip = this.r('chip'), s = this.sel, n = s && s.kind === 'node' && this.model.nodes.get(s.id);
         clearTimeout(this.chipT);
         if (!chip) return;
-        if (!n) {
+        if (!n || !this.r('focusPanel').hidden) {
             chip.hidden = true;
             return;
         }
@@ -1178,6 +1175,12 @@ export class Stage {
             this.call('closeOverlays');
             this.select({kind: 'subnet', id: info.getAttribute('data-subnet-info')});
             this.call('details', this.sel);
+            return;
+        }
+        const member = near('[data-member]');
+        if (member) {
+            this.call('closeOverlays');
+            this.select({kind: 'subnet', id: member.dataset.subnet, member: member.dataset.member});
             return;
         }
         const sub = near('[data-subnet]'), adj = near('[data-adj]'), linkEl = near('[data-link]');

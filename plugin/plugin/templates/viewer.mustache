@@ -161,6 +161,18 @@
             <button class="hud-fold" type="button" data-region="hudFold" aria-expanded="true" aria-label="{{#str}}ui_hud_hide, mod_gns3lab{{/str}}" title="{{#str}}ui_hud_hide, mod_gns3lab{{/str}}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg></button>
             <button class="hud-tongue" type="button" data-region="hudTongue" aria-label="{{#str}}ui_hud_show, mod_gns3lab{{/str}}" title="{{#str}}ui_hud_show, mod_gns3lab{{/str}}"><b data-region="hudTongueLayer"></b><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button>
             <div class="empty-surface" data-region="canvasEmpty" hidden></div>
+            <aside class="focus-panel" data-region="focusPanel" hidden>
+                <header><strong data-region="focusTitle"></strong>
+                    <button type="button" data-region="focusClose" aria-label="{{#str}}ui_close, mod_gns3lab{{/str}}">×</button>
+                </header>
+                <div data-region="focusRows"></div>
+                <footer>
+                    <button type="button" data-show="l1">L1</button>
+                    <button type="button" data-show="l2">L2</button>
+                    <button type="button" data-show="l3">L3</button>
+                    <button type="button" data-region="focusInfo">{{#str}}ui_act_info, mod_gns3lab{{/str}}</button>
+                </footer>
+            </aside>
             <aside class="object-drawer" data-region="details"></aside>
             <aside class="canvas-panel" data-region="overviewPanel" id="{{uniqid}}-overview" aria-labelledby="{{uniqid}}-overview-title" hidden>
                 <header><div><h2 id="{{uniqid}}-overview-title" data-region="overviewTitle">{{#str}}ui_overview, mod_gns3lab{{/str}}</h2><p data-region="overviewLead"></p></div><button class="ib" type="button" data-region="overviewClose" aria-label="{{#str}}ui_close, mod_gns3lab{{/str}}">×</button></header>

@@ -6306,3 +6306,40 @@ from{transform:translateY(40%);opacity:.3}
     overflow-wrap: anywhere;
     text-align: start;
 }
+
+/* Cross-layer selection summary. Leave the zoom controls and the layer picker accessible. */
+.gns3lab-student.canvas-ui .focus-panel {
+    position: absolute;
+    z-index: 4;
+    right: 14px;
+    bottom: 58px;
+    width: min(320px,calc(100% - 28px));
+    max-height: 36%;
+    display: flex;
+    flex-direction: column;
+    background: var(--k-card);
+    color: var(--fg);
+    border: 1px solid var(--k-card-line);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    padding: 10px 12px;
+    font: 12px/1.5 var(--body);
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.gns3lab-student.canvas-ui .focus-panel[hidden],
+.gns3lab-student.canvas-ui .fact-options[hidden],
+.gns3lab-student.canvas-ui .wrap:has(.object-card) .focus-panel {display:none}
+.gns3lab-student.canvas-ui .focus-panel :is(header,footer) {display:flex;align-items:center;gap:5px}
+.gns3lab-student.canvas-ui .focus-panel strong {font:600 15px var(--display);overflow-wrap:anywhere}
+.gns3lab-student.canvas-ui .focus-panel button {background:transparent;color:var(--fg);border:1px solid var(--k-edge);border-radius:7px;padding:4px 8px;font:inherit}
+.gns3lab-student.canvas-ui .focus-panel button:last-child:is([data-region]) {margin-left:auto}
+.gns3lab-student.canvas-ui .focus-panel button:is(:hover,[aria-pressed=true]) {color:var(--accent);background:var(--k-ctl);border-color:var(--accent)}
+.gns3lab-student.canvas-ui [data-region="focusRows"] {overflow:auto;flex:1 1 auto;min-height:38px;margin:6px 0;font:12px/1.6 var(--mono);overflow-wrap:anywhere}
+.gns3lab-student.canvas-ui [data-region="focusRows"] > * {display:block;padding:4px 0;border:0;border-top:1px solid var(--k-edge);text-align:left;width:100%}
+.gns3lab-student.canvas-ui .scene [data-member] text {cursor:pointer;pointer-events:visiblePainted}
+.gns3lab-student.canvas-ui .scene [data-member]:hover text {fill:var(--accent)}
+@media (max-width: 600px) {
+    .gns3lab-student.canvas-ui .focus-panel {max-height:27%;bottom:54px}
+    .gns3lab-student.canvas-ui .focus-panel button {min-height:32px}
+}

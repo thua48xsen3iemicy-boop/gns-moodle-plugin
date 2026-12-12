@@ -23,7 +23,7 @@
  */
 /* eslint-disable curly, max-len, jsdoc/require-jsdoc, no-eq-null */
 import {svgEl as el, store} from 'mod_gns3lab/dom';
-import {clamp, isHost} from 'mod_gns3lab/model';
+import {clamp, isHost, esc} from 'mod_gns3lab/model';
 import {factsStatus, layerHelp, layerIssues} from 'mod_gns3lab/canvasfacts';
 import {PILL_H, canvasL2, linkDirections} from 'mod_gns3lab/canvasmodel';
 import {linkOfIf, portStp, reach, stpBlocks, stpRoot, stpShort} from 'mod_gns3lab/facts';
@@ -106,6 +106,20 @@ export class CanvasView {
     constructor(stage) {
         this.stage = stage;
         this.options = {ports: false, routes: false};
+        this.panel = stage.r('focusPanel');
+        stage.r('focusClose').onclick = () => {
+            stage.select(null);
+            stage.call('closeOverlays');
+            stage.svg.focus();
+        };
+        stage.r('focusInfo').onclick = () => stage.call('details', stage.sel);
+        this.panel.querySelectorAll('[data-show]').forEach(button => {
+            button.onclick = () => stage.setLayer(button.dataset.show);
+        });
+        stage.r('focusRows').onclick = event => {
+            const row = event.target.closest('[data-network]');
+            if (row) stage.select({kind: 'subnet', id: row.dataset.network, member: row.dataset.endpoint});
+        };
         this.controls = stage.r('factOptions');
         this.controls.onclick = event => {
             const button = event.target.closest('[data-option]');
@@ -163,6 +177,9 @@ export class CanvasView {
     reset() {
         this.rails = [];
         this.l2 = this.stage.layer === 'l2' && this.stage.der ? canvasL2(this.stage) : null;
+        // Re-resolve the selection against the current filtered snapshot, even outside L2.
+        this.logical = this.l2 || (this.stage.der && ['segment', 'switchvlan'].includes(this.stage.sel?.kind)
+            ? canvasL2(this.stage) : null);
         this.nodeLayer = null;
         this.subnets = (this.stage.der?.l3.subnets || []).map(x => ({...x, cx: x.x, cy: x.y}));
         this.routeArrows = [];
@@ -446,6 +463,7 @@ export class CanvasView {
                 line.style.setProperty('--net-color', color);
                 const group = el('g', {class: 'auto-label dimmable', 'data-priority': 2, 'data-subnet': x.key}, s.L.l3);
                 const label = el('text', {x: n.cx + (x.cx - n.cx) * .4, y: n.cy + (x.cy - n.cy) * .4 - 5 / s.view.k, class: 'pip'}, group);
+                group.dataset.member = JSON.stringify([m.nodeId, m.iface.name]);
                 label.textContent = this.portText(n, m.iface);
                 el('tspan', {class: 'member-ip'}, label).textContent = ' · ' + m.c.ip;
                 x.edges.push({line, label, node: n});
@@ -746,6 +764,89 @@ export class CanvasView {
 
     }
 
+    // Match actual broadcast domains, never VLAN numbers alone. A trunk can carry several domains.
+    focus(sel, domains, links, subnets, nodes) {
+        const s = this.stage, D = s.der;
+        if (this.panel.hidden) return;
+        const name = id => s.model.nodes.get(id)?.name || '?';
+        const port = e => name(e.nodeId) + ' ' + (s.endShown(e) ? e.text : '?');
+        const cable = l => port(l.a) + ' ↔ ' + port(l.b);
+        const segment = sel.kind === 'segment' && this.logical?.segments.find(p => p.id === sel.id);
+        const virtual = sel.kind === 'switchvlan' && this.logical?.virtuals.get(sel.id);
+        const link = segment?.link || (sel.kind === 'link' && s.model.links.find(l => l.id === sel.id));
+        const endpoint = m => JSON.stringify([m.nodeId, m.iface.name]);
+        const wire = m => linkOfIf(s.model, s.fx.nodes.get(m.nodeId), m.iface);
+        const rows = new Set();
+        const add = text => rows.add('<div>' + esc(text) + '</div>');
+        let title = sel.kind === 'node' ? name(sel.id) : sel.id;
+        if (virtual) {
+            title = name(virtual.orig.id) + ' · VLAN ' + virtual.vlan;
+            if (virtual.domain) domains.add(virtual.domain);
+            nodes.add(virtual.orig.id);
+        }
+        if (link) {
+            title = cable(link);
+            if (segment?.domain) domains.add(segment.domain);
+            if (!segment) D?.l2.domains.filter(d => d.links.includes(link.id)).forEach(d => domains.add(d));
+            if (s.layer !== 'l2') links.add(link.id);
+        }
+        if (sel.kind === 'node') {
+            D?.l2.domains.filter(d => d.nodes.has(sel.id)).forEach(d => domains.add(d));
+            s.model.links.filter(l => [l.a, l.b].some(e => e.nodeId === sel.id)).forEach(l => links.add(l.id));
+        }
+        const members = [];
+        this.subnets.forEach(x => x.members.forEach(m => {
+            const match = sel.kind === 'subnet' ? x.key === sel.id && (!sel.member || endpoint(m) === sel.member)
+                : sel.kind === 'node' ? m.nodeId === sel.id : domains.has(m.dom) || (link && !segment && wire(m) === link);
+            if (!match) return;
+            members.push(m);
+            if (sel.kind === 'subnet') {
+                if (m.dom) domains.add(m.dom);
+                const l = wire(m);
+                if (l) links.add(l.id);
+                if (sel.member) title = name(m.nodeId) + ' · ' + m.iface.name;
+            }
+            if (s.layer === 'l3') subnets.add(x.key);
+        }));
+        if (sel.kind === 'subnet' && sel.member && !members.length) {
+            this.panel.hidden = true;
+            return;
+        }
+        if (sel.kind === 'vlan') title = [...domains][0]?.label || 'VLAN';
+        if (!link && sel.kind !== 'node') domains.forEach(d => d.links.forEach(id => links.add(id)));
+        if (s.layer === 'l1') {
+            s.model.links.filter(l => links.has(l.id)).forEach(l => add(cable(l)));
+        } else if (s.layer === 'l2') {
+            this.l2?.segments.forEach(p => {
+                if (p !== segment && !(virtual && [p.va, p.vb].includes(virtual.id)) &&
+                    !domains.has(p.domain) && !(links.has(p.link.id) && !domains.size)) return;
+                const trunk = p.trunk ? 'trunk · ' : '';
+                add(cable(p.link) + (p.vlan == null ? '' : ' · ' + trunk + 'VLAN ' + p.vlan));
+            });
+        } else {
+            members.forEach(m => {
+                const label = name(m.nodeId) + ' ' + m.iface.name + ' · ' + m.c.ip + '/' + m.c.pre;
+                rows.add('<button type="button" data-network="' + esc(m.c.key) + '" data-endpoint="' +
+                    esc(endpoint(m)) + '">' + esc(label) + '</button>');
+            });
+        }
+        // Do not project a logical selection onto unrelated VLANs of the same trunk.
+        if (s.layer !== 'l1' && sel.kind !== 'link') links.clear();
+        if (s.layer !== 'l2') domains.forEach(d => {
+            if (d.vlans.length) add('VLAN ' + d.vlans.join(' + ') + ' · ' + d.switches.map(name).join(', '));
+        });
+        if (!rows.size) add(s.s('ui_canvas_no_layer_data'));
+        s.r('focusTitle').textContent = title;
+        const body = s.r('focusRows'), html = [...rows].join('');
+        if (this.lastRows !== html) {
+            body.innerHTML = html;
+            this.lastRows = html;
+        }
+        s.r('focusInfo').hidden = !!(segment || virtual) && s.layer !== 'l2';
+        this.panel.querySelectorAll('[data-show]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.show === s.layer)));
+    }
+
+
     select() {
         const s = this.stage, sel = s.layer === 'l4' ? null : s.sel, D = s.der;
         s.svg.classList.toggle('has-sel', !!sel);
@@ -754,6 +855,7 @@ export class CanvasView {
         const mark = (attr, id, primary = false) => s.svg.querySelectorAll(`[${attr}="${CSS.escape(String(id))}"]`).forEach(e => e.classList.add(...(primary ? ['on', 'sel'] : ['on'])));
         const nodes = new Set(), links = new Set(), subnets = new Set(), domains = new Set();
         s.svg.dataset.connectionFocus = sel ? 'true' : 'false';
+        this.panel.hidden = !sel || s.layers.length === 1;
         if (!sel) { this.scheduleLabels(); return; }
         if (sel.kind === 'node') {
             nodes.add(sel.id); mark('data-node', sel.id, true);
@@ -800,19 +902,12 @@ export class CanvasView {
         } else if (sel.kind === 'link') { links.add(sel.id); mark('data-link', sel.id, true); }
         else if (sel.kind === 'subnet') { subnets.add(sel.id); mark('data-subnet', sel.id, true); }
         else if (sel.kind === 'vlan' && D) { const d = D.l2.domains.find(d => d.id === sel.id); if (d) domains.add(d); }
-        if (sel.kind === 'link' && s.layer === 'l3' && D) {
-            const link = s.model.links.find(l => l.id === sel.id);
-            if (link) D.l3.subnets.forEach(x => { if (x.members.some(m => [link.a.nodeId, link.b.nodeId].includes(m.nodeId))) subnets.add(x.key); });
-        }
+        this.focus(sel, domains, links, subnets, nodes);
         subnets.forEach(id => {
             const subnet = D && D.l3.subnets.find(x => x.key === id);
             mark('data-subnet', id);
             if (subnet) subnet.members.forEach(m => nodes.add(m.nodeId));
-            if (subnet && s.layer === 'l1') {
-                subnet.members.forEach(m => m.dom?.links.forEach(id => links.add(id)));
-                const members = new Set(subnet.members.map(m => m.nodeId));
-                s.model.links.forEach(l => { if (members.has(l.a.nodeId) && members.has(l.b.nodeId)) links.add(l.id); });
-            }
+
         });
         domains.forEach(d => {
             d.nodes.forEach(id => nodes.add(id));

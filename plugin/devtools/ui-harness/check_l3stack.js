@@ -95,6 +95,7 @@ async function scenario(browser) {
         }
     });
     await page.goto(`${BASE}/index.ru.html?fast${MIN ? '&min' : ''}`);
+    await page.waitForFunction(() => window.__stub?.facts);
     await page.evaluate(pre => {
         const f = window.__stub.facts;
         f.patch(pre + '02', 'Gi0/1', {ipv4: ['10.0.12.1/30', '10.0.12.9/29', '172.16.1.1/24']});
