@@ -5427,12 +5427,12 @@ from{transform:translateY(40%);opacity:.3}
 .gns3lab-student.canvas-ui .subnet-info{cursor:pointer}
 .gns3lab-student.canvas-ui .subnet-info .hit{fill:transparent}
 .gns3lab-student.canvas-ui .subnet-info .dot{fill:color-mix(in oklab,var(--net-color,#73c7ed) 58%,light-dark(#0b2530,var(--net-color,#73c7ed)));fill-opacity:.22;stroke:color-mix(in oklab,var(--net-color,#73c7ed) 58%,light-dark(#0b2530,var(--net-color,#73c7ed)));stroke-width:1}
-.gns3lab-student.canvas-ui .subnet-info text{fill:color-mix(in oklab,var(--net-color,#73c7ed) 58%,light-dark(#0b2530,var(--net-color,#73c7ed)));font:700 10px var(--display);font-style:italic}
+.gns3lab-student.canvas-ui .subnet-info text{fill:color-mix(in oklab,var(--net-color,#73c7ed) 58%,light-dark(#0b2530,var(--net-color,#73c7ed)));font:600 10px var(--display)}
 .gns3lab-student.canvas-ui .subnet-info:hover .dot{fill-opacity:.5}
 .gns3lab-student.canvas-ui .vlan-info{cursor:pointer}
 .gns3lab-student.canvas-ui .vlan-info .hit{fill:transparent}
 .gns3lab-student.canvas-ui .l2-virtual .vlan-info .dot{fill:color-mix(in oklab,var(--vlan-color,#79d8c6) 58%,light-dark(#0b2530,var(--vlan-color,#79d8c6)));fill-opacity:.22;stroke:color-mix(in oklab,var(--vlan-color,#79d8c6) 58%,light-dark(#0b2530,var(--vlan-color,#79d8c6)));stroke-width:1;filter:none}
-.gns3lab-student.canvas-ui .vlan-info text{fill:color-mix(in oklab,var(--vlan-color,#79d8c6) 58%,light-dark(#0b2530,var(--vlan-color,#79d8c6)));font:700 10px var(--display);font-style:italic;text-anchor:middle;dominant-baseline:middle}
+.gns3lab-student.canvas-ui .vlan-info text{fill:color-mix(in oklab,var(--vlan-color,#79d8c6) 58%,light-dark(#0b2530,var(--vlan-color,#79d8c6)));font:600 10px var(--display);text-anchor:middle;dominant-baseline:middle}
 .gns3lab-student.canvas-ui .vlan-info:hover .dot{fill-opacity:.5}
 .gns3lab-student.canvas-ui .subnet-object:focus{outline:none}
 .gns3lab-student.canvas-ui [data-region="vp"] .connection-dim{opacity:.2}
@@ -5453,14 +5453,16 @@ from{transform:translateY(40%);opacity:.3}
 .gns3lab-student.canvas-ui [data-region="vp"] .subnet-object.connection-primary rect{stroke-width:1.5}
 /* L3 routes (facts.js deriveRoutes): an arrow from a node to its next hop; a stub ends in "?" or "×". */
 .gns3lab-student.canvas-ui .route-arrow{cursor:pointer;--route:var(--k-route)}
-/* Routes from the "Addresses" level of detail on: further out the subnets alone, and the routes of a selected node. */
-.gns3lab-student.canvas-ui [data-lod="0"] .route-arrow:not(.on),
-.gns3lab-student.canvas-ui [data-lod="1"] .route-arrow:not(.on),
-.gns3lab-student.canvas-ui [data-lod="0"] .route-arrow.by-subnet,
-.gns3lab-student.canvas-ui [data-lod="1"] .route-arrow.by-subnet{display:none}
-/* Further out L3 shows the subnet pills alone: the addresses of a subnet appear when it or one of its nodes is selected. */
-.gns3lab-student.canvas-ui [data-lod="0"] [data-subnet].auto-label:not(.on),
-.gns3lab-student.canvas-ui [data-lod="1"] [data-subnet].auto-label:not(.on){display:none}
+.gns3lab-student.canvas-ui .scene:not(.show-routes) .route-arrow,
+.gns3lab-student.canvas-ui .scene.has-sel .route-arrow:not(.on),
+.gns3lab-student.canvas-ui .scene:not(.all-ports) .link:not(.on) .port-name,
+.gns3lab-student.canvas-ui .scene:not(.all-ports)[data-lod="0"] [data-subnet].auto-label:not(.on),
+.gns3lab-student.canvas-ui [data-lod="0"] .auto-label:not(.on) .member-ip,
+.gns3lab-student.canvas-ui [data-lod="1"] .auto-label:not(.on) .member-ip{display:none}
+.gns3lab-student.canvas-ui .fact-options{display:flex;gap:4px;flex-wrap:wrap}
+.gns3lab-student.canvas-ui .fact-options button{font:500 12px var(--body);padding:5px 7px;border:1px solid var(--k-edge);border-radius:7px;background:var(--k-card);color:var(--fg)}
+.gns3lab-student.canvas-ui .fact-options button:is(:hover,[aria-pressed="true"]){border-color:var(--accent);color:var(--accent);background:var(--k-ctl)}
+.gns3lab-student.canvas-ui .port-name .caption{font:500 calc(11px * var(--inv,1)) var(--mono);text-anchor:middle;fill:var(--fg);paint-order:stroke;stroke:var(--canvas);stroke-width:3px;vector-effect:non-scaling-stroke}
 .gns3lab-student.canvas-ui .route-arrow.warn{--route:var(--k-amber)}
 .gns3lab-student.canvas-ui .route-arrow.bad{--route:var(--k-problem)}
 .gns3lab-student.canvas-ui .route-arrow.unused{--route:var(--k-unknown)}

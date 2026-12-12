@@ -55,7 +55,7 @@ const DIVE_PX = 140;
 /** On which layers an object can be seen; selecting it from a list switches to the first one. */
 const LAYER_OF = {subnet: ['l3'], vlan: ['l2'], link: ['l1', 'l2'], switchvlan: ['l2'], segment: ['l2']};
 
-const LAYERS = ['l1', 'l2', 'l3', 'l4'];
+const LAYERS = ['l1', 'l2', 'l3'];
 
 const OK_EL = new Set(['rect', 'ellipse', 'circle', 'line', 'text']);
 const OK_AT = new Set(['x', 'y', 'width', 'height', 'rx', 'ry', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'fill', 'fill-opacity',
@@ -421,7 +421,7 @@ export class Stage {
     /**
      * Switches the layer.
      *
-     * @param {string} layer l1, l2, l3 or the reserved l4
+     * @param {string} layer l1, l2 or l3
      */
     setLayer(layer) {
         if (!this.layers.includes(layer) || layer === this.layer) return;
@@ -1256,7 +1256,7 @@ export class Stage {
             } else if (e.key === '+' || e.key === '=') this.zoomBy(1.6);
             else if (e.key === '-') this.zoomBy(1 / 1.6);
             else if (e.key === '0') this.fit();
-            else if (e.key >= '1' && e.key <= '4' && !e.ctrlKey && !e.metaKey && !e.altKey && !(this.wheel && this.wheel.node)) this.setLayer(LAYERS[+e.key - 1]);
+            else if (e.key >= '1' && e.key <= '3' && !e.ctrlKey && !e.metaKey && !e.altKey && !(this.wheel && this.wheel.node)) this.setLayer(LAYERS[+e.key - 1]);
             else if (e.key === 'Escape') {
                 if (this.wheel) this.wheel.close();
                 this.call('closeOverlays');

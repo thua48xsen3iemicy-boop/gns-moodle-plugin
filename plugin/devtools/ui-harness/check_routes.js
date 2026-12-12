@@ -104,13 +104,17 @@ async function scenario(browser, theme) {
     check('further out (level 1, "Labels") no route arrow shows', Number(far) < 2 && (await shownArrows()).length === 0, `lod ${far}`);
     await page.evaluate(id => window.canvasStage.select({kind: 'node', id}), PRE + '03');
     await sleep(200);
+    check('selection alone keeps routes off', !(await shownArrows()).length);
+    const toggle = page.locator('[data-option="routes"]');
+    await toggle.click();
     const selected = await shownArrows();
     check('...but the routes of a selected node and those to it do', selected.includes('03') && selected.every(id => ['03', '04', '07', '08'].includes(id)),
         JSON.stringify(selected));
     await page.evaluate(() => window.canvasStage.select(null));
     await sleep(200);
+    await toggle.click();
     // Far out L3 is the subnet pills alone: the addresses of a subnet show when its pill is selected.
-    const shownAddresses = () => page.locator('[data-subnet].auto-label').evaluateAll(gs => gs
+    const shownAddresses = () => page.locator('[data-subnet].auto-label').evaluateAll(gs => gs.filter(g => getComputedStyle(g.querySelector('.member-ip')).display !== 'none')
         .filter(g => getComputedStyle(g).display !== 'none').map(g => g.dataset.subnet));
     check('further out no address label of a subnet shows', (await shownAddresses()).length === 0, JSON.stringify(await shownAddresses()));
     // The subnet of the cable R2–R3: its members and the routes from them or to them.
@@ -129,11 +133,13 @@ async function scenario(browser, theme) {
     check('...but far out no route arrow of its nodes', (await shownArrows()).length === 0, JSON.stringify(await shownArrows()));
     await zoomTo(page, 1.7);
     await sleep(500);
+    check('zoom keeps routes off', !(await shownArrows()).length);
+    await toggle.click();
     const related = await page.locator('.route-arrow').evaluateAll(gs => gs.map(g => ({from: g.dataset.routeNode.slice(-2),
         to: (g.dataset.routeTo || '').slice(-2), related: g.classList.contains('connection-related'), shown: getComputedStyle(g).display !== 'none'})));
     const touches = a => net.members.includes(a.from) || net.members.includes(a.to);
-    check('closer in the pill lights every route from or to its nodes and dims the rest',
-        related.some(touches) && related.every(a => a.shown && a.related === touches(a)), JSON.stringify(related));
+    check('closer in the pill lights every route from or to its nodes and hides the rest',
+        related.some(touches) && related.every(a => a.shown === touches(a) && a.related === touches(a)), JSON.stringify(related));
     await page.evaluate(() => window.canvasStage.select(null));
     await sleep(200);
     const near = await page.evaluate(() => window.canvasStage.svg.dataset.lod);

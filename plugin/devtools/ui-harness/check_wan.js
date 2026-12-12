@@ -289,7 +289,7 @@ async function newPage(browser, problems) {
         check('...without the button "Overview"', await teacher.locator('[data-region="overview"]').isHidden());
         await asStudent.click();
         check('the switch off: every layer again', !!(await until(async() =>
-            (await teacher.locator('[data-region="layerSeg"] [data-layer]').count()) === 4, 3000)));
+            (await teacher.locator('[data-region="layerSeg"] [data-layer]').count()) === 3, 3000)));
         check('...without asking for a mask', !(await calls(teacher)).mod_gns3lab_get_reveal);
         await teacher.close();
 

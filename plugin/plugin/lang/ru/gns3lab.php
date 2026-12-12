@@ -979,6 +979,7 @@ $string['ui_canvas_mac_back'] = 'Показать порты и VLAN';
 $string['ui_canvas_mac_open'] = 'Открыть MAC-таблицу';
 $string['ui_canvas_gateways'] = 'Шлюзы';
 $string['ui_canvas_address'] = 'АДРЕС';
+$string['ui_all_ports'] = 'Все порты';
 $string['ui_canvas_routes'] = 'Маршруты';
 $string['ui_canvas_route_dst'] = 'СЕТЬ';
 $string['ui_canvas_route_via'] = 'СЛЕДУЮЩИЙ ШАГ';

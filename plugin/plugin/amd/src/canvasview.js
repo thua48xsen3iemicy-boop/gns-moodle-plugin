@@ -105,6 +105,17 @@ const TOOLS_TOP = 106;
 export class CanvasView {
     constructor(stage) {
         this.stage = stage;
+        this.options = {ports: false, routes: false};
+        this.controls = stage.r('factOptions');
+        this.controls.onclick = event => {
+            const button = event.target.closest('[data-option]');
+            if (!button) return;
+            const key = button.dataset.option;
+            this.options[key] = !this.options[key];
+            button.setAttribute('aria-pressed', String(this.options[key]));
+            stage.applySel();
+            this.view();
+        };
         this.rails = [];
         this.subnets = [];
         this.nodeLayer = null;
@@ -243,6 +254,14 @@ export class CanvasView {
                 // On the curve itself: the control point of a fanned line is far from it.
                 el('text', {x: (a.cx + 2 * mx + b.cx) / 4, y: (a.cy + 2 * my + b.cy) / 4 - 7, class: 'caption'}, label).textContent = caption;
             }
+            // Anchor each endpoint on its own VLAN curve, including parallel trunks.
+            [[link.a, .24], [link.b, .76]].forEach(([end, t]) => {
+                if (!s.endShown(end)) return;
+                const u = 1 - t;
+                const group = el('g', {class: 'auto-label port-name', 'data-priority': 2}, g);
+                el('text', {class: 'caption', x: u * u * a.cx + 2 * u * t * mx + t * t * b.cx,
+                    y: u * u * a.cy + 2 * u * t * my + t * t * b.cy - 5}, group).textContent = end.text;
+            });
             this.markStp(segment, g, a, b, {x: mx, y: my});
             segment.g = g;
             segment.ends = [[link.a.nodeId, a, b], [link.b.nodeId, b, a]];
@@ -427,22 +446,23 @@ export class CanvasView {
                 line.style.setProperty('--net-color', color);
                 const group = el('g', {class: 'auto-label dimmable', 'data-priority': 2, 'data-subnet': x.key}, s.L.l3);
                 const label = el('text', {x: n.cx + (x.cx - n.cx) * .4, y: n.cy + (x.cy - n.cy) * .4 - 5 / s.view.k, class: 'pip'}, group);
-                label.textContent = this.portText(n, m.iface) + ' · ' + m.c.ip;
+                label.textContent = this.portText(n, m.iface);
+                el('tspan', {class: 'member-ip'}, label).textContent = ' · ' + m.c.ip;
                 x.edges.push({line, label, node: n});
             });
             const g = el('g', {class: 'subnet-object dimmable' + (x.issues.length ? ' warn' : ''), transform: `translate(${x.cx} ${x.cy})`,
                 'data-subnet': x.key, tabindex: '0', role: 'button', 'aria-label': x.key + ', ' + x.members.length + ' ' + s.s('ui_canvas_interfaces')}, s.L.l3);
             g.style.setProperty('--net-color', color);
             const title = (x.issues.length ? '! ' : '') + x.key;
-            // Compact pill in screen pixels: the address and an "i" that opens the card (a tap on the pill only selects).
-            x.hw = Math.round((title.length * 6.2 + 12 + 22) / 2); x.hh = 11;
+            // Compact pill in screen pixels: the address and a count that opens the card (a tap on the pill only selects).
+            x.hw = Math.round((title.length * 6.2 + 12 + 22 + Math.max(0, String(x.members.length).length - 2) * 10) / 2); x.hh = 11;
             const pill = el('g', {class: 'subnet-pill', transform: `scale(${1 / s.view.k})`}, g);
             el('rect', {x: -x.hw, y: -x.hh, width: 2 * x.hw, height: 2 * x.hh, rx: x.hh}, pill);
             el('text', {x: -8, y: 1}, pill).textContent = title;
             const info = el('g', {class: 'subnet-info', 'data-subnet-info': x.key, transform: `translate(${x.hw - 12} 0)`}, pill);
             el('circle', {r: 13, class: 'hit'}, info);
-            el('circle', {r: 7.5, class: 'dot'}, info);
-            el('text', {y: 1}, info).textContent = 'i';
+            el('circle', {r: x.members.length > 9 ? 9 : 7.5, class: 'dot'}, info);
+            el('text', {y: 1}, info).textContent = String(x.members.length);
             el('title', {}, info).textContent = s.s('ui_act_info');
             x.g = g; s.grow(x.x - x.hw, x.y - x.hh, x.x + x.hw, x.y + x.hh);
         });
@@ -670,6 +690,10 @@ export class CanvasView {
         const s = this.stage, inv = 1 / s.view.k;
         s.svg.style.setProperty('--node-ring', clamp(s.view.k, .5, 1.1) + 'px');
         s.svg.dataset.factlayer = s.layer;
+        this.controls.hidden = s.layer === 'l1';
+        this.controls.querySelector('[data-option="routes"]').hidden = s.layer !== 'l3';
+        s.svg.classList.toggle('all-ports', this.options.ports);
+        s.svg.classList.toggle('show-routes', this.options.routes);
         s.svg.querySelectorAll('.pdot').forEach(dot => dot.setAttribute('r', PORT_DOT * inv));
         // A cable is one line until the scheme is zoomed in well; then its two directions with TX and RX.
         s.svg.dataset.duplex = s.view.k >= DUPLEX_K ? 'on' : 'off';
@@ -735,7 +759,7 @@ export class CanvasView {
             nodes.add(sel.id); mark('data-node', sel.id, true);
             if (s.layer === 'l3' && D) {
                 D.l3.subnets.forEach(x => { if (x.members.some(m => m.nodeId === sel.id)) subnets.add(x.key); });
-                this.markReach(sel.id);
+                if (this.options.routes) this.markReach(sel.id);
             }
             else if (s.layer === 'l2' && this.l2) {
                 this.l2.virtuals.forEach(v => { if (v.orig.id === sel.id && v.domain) domains.add(v.domain); });
@@ -803,7 +827,7 @@ export class CanvasView {
             if (l) { nodes.add(l.a.nodeId); nodes.add(l.b.nodeId); }
         });
         // The routes of a selected node and those that lead to it, with their next hops.
-        if (sel.kind === 'node') (this.routeArrows || []).forEach(r => {
+        if (this.options.routes && sel.kind === 'node') (this.routeArrows || []).forEach(r => {
             if (r.from !== sel.id && r.to !== sel.id) return;
             r.g.classList.add('on');
             nodes.add(r.from);

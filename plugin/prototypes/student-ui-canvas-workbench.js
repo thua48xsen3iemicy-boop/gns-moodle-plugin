@@ -269,7 +269,7 @@ function renderCanvasL3(){
     const g = el("g", {class: "subnet-object" + (s.issues.length ? " warn" : ""), transform: `translate(${s.cx} ${s.cy})`, "data-subnet": s.key, tabindex: "0", role: "button", "aria-label": `Подсеть ${s.key}, ${s.members.length} интерфейсов`}, layer);
     const pill = el("g", {class: "subnet-pill", transform: `scale(${1 / view.k})`}, g);
     el("rect", {x: -78, y: -16, width: 156, height: 32, rx: 9}, pill);
-    el("text", {y: 1}, pill).textContent = `${s.issues.length ? "! " : ""}${s.key}`;
+    el("text", {y: 1}, pill).textContent = `${s.issues.length ? "! " : ""}${s.key} · ${s.members.length}`;
     s.g = g;
   });
 }

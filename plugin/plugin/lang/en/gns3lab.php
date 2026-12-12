@@ -979,6 +979,7 @@ $string['ui_canvas_mac_back'] = 'Show ports and VLANs';
 $string['ui_canvas_mac_open'] = 'Open MAC table';
 $string['ui_canvas_gateways'] = 'Gateways';
 $string['ui_canvas_address'] = 'ADDRESS';
+$string['ui_all_ports'] = 'All ports';
 $string['ui_canvas_routes'] = 'Routes';
 $string['ui_canvas_route_dst'] = 'NETWORK';
 $string['ui_canvas_route_via'] = 'NEXT HOP';
