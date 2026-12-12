@@ -507,8 +507,10 @@ def test_shared_project_lock_and_single_worker_lock(tmp_path, monkeypatch):
         a.api = blocked
         data = DeployTicket.model_validate(payload())
         a.submit("deploy", ticket=data)
+        assert a.get("lab", str(data.project_id))["state"] == "DEPLOYING"
         monkeypatch.setenv("SLOT_STATE_DIR", str(tmp_path / "b"))
         b = Lifecycle(SimpleNamespace())
+        assert a.get("lab", str(data.project_id))["state"] == "DEPLOYING"
         from fastapi import HTTPException
 
         with pytest.raises(HTTPException) as error:

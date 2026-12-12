@@ -77,7 +77,10 @@ def test_nvram_is_written_once_before_the_first_start(mock_server, fake_import, 
     (path,) = nvram_files(projects_dir, data["project_id"])
     assert path.name == "nvram_00001" and path.stat().st_size == 256 * 1024
     assert path.read_bytes().startswith(b"NVRAM:hostname SW1\n")
-    assert oct(path.stat().st_mode & 0o777) == "0o644"
+    # The service uses UMask=0077, developers may have a less restrictive mask.
+    probe = projects_dir / "mode-probe"
+    probe.touch(mode=0o644)
+    assert path.stat().st_mode & 0o777 == probe.stat().st_mode & 0o777
     assert path.parent.name == nodes[data["project_id"]][0]["node_id"]
     assert all(n["status"] == "started" for n in nodes[data["project_id"]])
 

@@ -58,6 +58,8 @@ def shutdown(client, pid, node, **body):
 
 
 def test_stopped_guest_succeeds_without_qga(guests):
+    # This case tests admission before the monitor observes a manual poweroff.
+    guests[0].portal.call(app.state.lifecycle.monitor.cancel)
     client, pid, nodes = guests
     node = next(n for n in nodes if n['node_type'] == 'qemu')
     node['status'] = 'stopped'
@@ -258,3 +260,41 @@ def test_fence_waits_for_accepted_async_shutdown(guests):
     assert result['response'].status_code == 200
     assert wait(client, accepted)['status'] == 'SUCCEEDED'
     assert shutdown(client, pid, node).status_code == 409  # old owner is fenced
+
+
+def test_shutdown_state_write_failure_does_not_block_stop(guests):
+    client, pid, nodes = guests
+    node = next(n for n in nodes if n['node_type'] == 'qemu')
+    lifecycle = app.state.lifecycle
+
+    class ErrorBroker(Broker):
+        async def call(self, *args, **kwargs):
+            write = lifecycle.labs.write
+
+            def fail_once(*args):
+                lifecycle.labs.write = write
+                raise OSError('temporary storage failure')
+
+            lifecycle.labs.write = fail_once
+            return await super().call(*args, **kwargs)
+
+    lifecycle.qga = ErrorBroker(nodes)
+    result = wait(client, shutdown(client, pid, node))
+    assert result['status'] == 'FAILED' and result['error']['code'] == 'FILESYSTEM_ERROR'
+    assert client.post(f'/v1/labs/{pid}/stop', headers=HEADERS).status_code == 202
+
+
+def test_monitor_retries_storage_failure(guests):
+    client, pid, nodes = guests
+    lifecycle = app.state.lifecycle
+    read = lifecycle.labs.all
+
+    def fail_once():
+        lifecycle.labs.all = read
+        raise OSError('temporary failure')
+
+    client.portal.call(lambda: setattr(lifecycle.labs, 'all', fail_once))
+    eventually(lambda: lifecycle.labs.all is read)
+    nodes[0]['status'] = 'stopped'
+    eventually(lambda: lab_record(client, pid)['state'] == 'FAILED')
+    assert not lifecycle.monitor.done()
