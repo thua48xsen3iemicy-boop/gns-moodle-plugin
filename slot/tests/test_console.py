@@ -1,11 +1,16 @@
 """Console WebSocket as used by the console gateway: console-only token, clean output."""
 
+import asyncio
 import json
 import socket
 import threading
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import anyio
 import pytest
+from api import console
 from starlette.websockets import WebSocketDisconnect
 
 
@@ -49,6 +54,53 @@ def add_node(nodes, projects, port):
         }
     ]
     return pid, nid
+
+
+@pytest.mark.parametrize("cancel_scope", [False, True], ids=["asyncio", "anyio"])
+def test_cancelled_telnet_releases_connection_and_history(monkeypatch, cancel_scope):
+    monkeypatch.setenv("SLOT_API_TOKEN", "test-token")
+
+    async def scenario():
+        eof = asyncio.Event()
+        scope = anyio.CancelScope()
+
+        async def serve(reader, writer):
+            await reader.read()
+            writer.close()
+            eof.set()
+
+        async def receive():
+            # Cancel only after both forwarding tasks have started.
+            if cancel_scope:
+                scope.cancel()
+            else:
+                task.cancel()
+            await asyncio.Future()
+
+        async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+            pid, nid = uuid4(), uuid4()
+            node = {"status": "started", "console_type": "telnet", "console": server.sockets[0].getsockname()[1]}
+            client = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(status_code=200, json=lambda: node)))
+            ws = SimpleNamespace(
+                headers={"sec-websocket-protocol": "lab-slot, bearer.test-token"},
+                query_params={}, app=SimpleNamespace(state=SimpleNamespace(gns3_http=client)),
+                accept=AsyncMock(), receive=receive, close=AsyncMock(),
+            )
+
+            if cancel_scope:
+                with scope:
+                    await console.console_ws(ws, pid, nid)
+                assert scope.cancelled_caught
+            else:
+                task = asyncio.create_task(console.console_ws(ws, pid, nid))
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            assert not console.console_history(ws.app).nodes[str(nid)].writers
+            ws.close.assert_awaited_once()
+            assert not any("console_ws.<locals>" in t.get_coro().__qualname__ for t in asyncio.all_tasks())
+            await asyncio.wait_for(eof.wait(), 3)
+
+    asyncio.run(asyncio.wait_for(scenario(), 5))
 
 
 def test_console_token_opens_console_only(mock_server, monkeypatch, telnet_port):

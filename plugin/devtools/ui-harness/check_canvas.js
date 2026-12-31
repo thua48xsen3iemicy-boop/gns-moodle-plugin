@@ -261,11 +261,8 @@ async function captureStage(page) {
         await page.waitForFunction(() => document.querySelector('.object-card')?.textContent.includes('10.1.10.77'));
         await page.locator('.object-card [data-act="close"]').click();
         console.log('PASS  inspection buttons run real console snippets and feed the existing console-fact pipeline');
-        await page.locator('[data-layer="l4"]').click();
-        assert.equal(await page.locator('[data-region="canvasEmpty"]').isVisible(), true);
-        assert.match(await page.locator('[data-region="canvasEmpty"]').innerText(), /reserved/);
-        console.log('PASS  subnet selection highlights all members; L4 remains reserved');
-
+        assert.equal(await page.locator('[data-layer="l4"]').count(), 0);
+        console.log('PASS  subnet selection highlights all members; only active layers appear');
         await page.locator('[data-layer="l1"]').click();
         // Isolate a cable to verify its physical directions and screen sizes in every quadrant.
         const geometry = await page.evaluate(() => {

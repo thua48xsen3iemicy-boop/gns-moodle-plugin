@@ -55,7 +55,7 @@ const DIVE_PX = 140;
 /** On which layers an object can be seen; selecting it from a list switches to the first one. */
 const LAYER_OF = {subnet: ['l3'], vlan: ['l2'], link: ['l1', 'l2'], switchvlan: ['l2'], segment: ['l2']};
 
-const LAYERS = ['l1', 'l2', 'l3', 'l4'];
+const LAYERS = ['l1', 'l2', 'l3'];
 
 const OK_EL = new Set(['rect', 'ellipse', 'circle', 'line', 'text']);
 const OK_AT = new Set(['x', 'y', 'width', 'height', 'rx', 'ry', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'fill', 'fill-opacity',
@@ -421,14 +421,11 @@ export class Stage {
     /**
      * Switches the layer.
      *
-     * @param {string} layer l1, l2, l3 or the reserved l4
+     * @param {string} layer l1, l2 or l3
      */
     setLayer(layer) {
         if (!this.layers.includes(layer) || layer === this.layer) return;
-        if (layer === 'l2' || this.layer === 'l2') {
-            this.sel = null;
-            this.call('closeOverlays');
-        }
+        if (layer === 'l2' || this.layer === 'l2') this.call('closeOverlays');
         this.layer = layer;
         this.syncLayerUI();
         this.render();
@@ -512,8 +509,10 @@ export class Stage {
         if (!m) return;
         for (const k in this.L) this.L[k].textContent = '';
         this.canvas.reset();
-        if (this.sel && this.sel.kind === 'switchvlan' && (!this.canvas.l2 || !this.canvas.l2.virtuals.has(this.sel.id))) this.sel = null;
-        if (this.sel && this.sel.kind === 'segment' && !this.canvas.l2?.segments.some(p => p.id === this.sel.id)) this.sel = null;
+        if (this.sel && this.sel.kind === 'switchvlan' && (!this.canvas.logical || !this.canvas.logical.virtuals.has(this.sel.id))) this.sel = null;
+        if (this.sel && this.sel.kind === 'segment' && !this.canvas.logical?.segments.some(p => p.id === this.sel.id)) this.sel = null;
+        if (this.sel?.member && !this.canvas.subnets.some(x => x.key === this.sel.id &&
+            x.members.some(m => JSON.stringify([m.nodeId, m.iface.name]) === this.sel.member))) this.sel = null;
         const b = {x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity};
         this.grow = (x0, y0, x1, y1) => {
             b.x0 = Math.min(b.x0, x0);
@@ -867,7 +866,7 @@ export class Stage {
         const chip = this.r('chip'), s = this.sel, n = s && s.kind === 'node' && this.model.nodes.get(s.id);
         clearTimeout(this.chipT);
         if (!chip) return;
-        if (!n) {
+        if (!n || !this.r('focusPanel').hidden) {
             chip.hidden = true;
             return;
         }
@@ -1180,6 +1179,12 @@ export class Stage {
             this.call('details', this.sel);
             return;
         }
+        const member = near('[data-member]');
+        if (member) {
+            this.call('closeOverlays');
+            this.select({kind: 'subnet', id: member.dataset.subnet, member: member.dataset.member});
+            return;
+        }
         const sub = near('[data-subnet]'), adj = near('[data-adj]'), linkEl = near('[data-link]');
         const obj = sub ? {kind: 'subnet', id: sub.getAttribute('data-subnet')} : adj ? {kind: 'adj', id: adj.getAttribute('data-adj')}
             : linkEl ? {kind: 'link', id: linkEl.getAttribute('data-link')} : null;
@@ -1256,7 +1261,7 @@ export class Stage {
             } else if (e.key === '+' || e.key === '=') this.zoomBy(1.6);
             else if (e.key === '-') this.zoomBy(1 / 1.6);
             else if (e.key === '0') this.fit();
-            else if (e.key >= '1' && e.key <= '4' && !e.ctrlKey && !e.metaKey && !e.altKey && !(this.wheel && this.wheel.node)) this.setLayer(LAYERS[+e.key - 1]);
+            else if (e.key >= '1' && e.key <= '3' && !e.ctrlKey && !e.metaKey && !e.altKey && !(this.wheel && this.wheel.node)) this.setLayer(LAYERS[+e.key - 1]);
             else if (e.key === 'Escape') {
                 if (this.wheel) this.wheel.close();
                 this.call('closeOverlays');

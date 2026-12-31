@@ -319,13 +319,7 @@ def test_a_new_operation_starts_from_zero_progress(mock_server, monkeypatch):
     assert client.get(f"/v1/operations/{resumed['operation_id']}", headers=HEADERS).json()["progress"] == 0
 
 
-def test_competing_requests(mock_server, monkeypatch):
-    import asyncio
-
-    async def slow(self, *args):
-        await asyncio.sleep(0.1)
-
-    monkeypatch.setattr(Lifecycle, "provision", slow)
+def test_competing_requests(mock_server, release_provision):
     client, _, _ = mock_server
     data = payload()
     first = client.post("/v1/labs/deploy", json=data, headers=HEADERS)
@@ -339,6 +333,7 @@ def test_competing_requests(mock_server, monkeypatch):
         client.post(f"/v1/labs/{data['project_id']}/stop", headers=HEADERS).status_code
         == 409
     )
+    release_provision()
     assert wait(client, first)["status"] == "SUCCEEDED"
 
 

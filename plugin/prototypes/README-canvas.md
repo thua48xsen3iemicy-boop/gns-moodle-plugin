@@ -12,7 +12,7 @@ The topology, collection states, console output and assignments are local exampl
 There is no Moodle or manager connection. xterm and fonts use the existing CDN links;
 the inspection-command buttons also work without xterm.
 
-The canvas has L1/L2/L3 and a reserved L4 tab. OSPF has no canvas view in this iteration.
+The canvas has L1/L2/L3. For the current focus panel, routes and protocol overlays use devtools/ui-harness. OSPF has no canvas view in this iteration.
 Use **Обзор** for the layer's objects and findings, **Задания** for the local checklist,
 and **Режимы** for fresh/stale/missing/failed collection, VLAN/IP faults, MAC table
 states, the student `live`/`seen`/`fog` views and the teacher preview.

@@ -621,7 +621,28 @@ class Lifecycle:
             op.update(updated_at=time.time(), nodes=[node] if node else [])
             self.save("operation", op["operation_id"], op)
 
-    def submit_iso(self, pid, node_id, ticket, key, admission):
+    async def iso_still_attached(self, op):
+        """Every successful attachment must still refer to this operation's image."""
+        pid = op["project_id"]
+        lab = self.get("lab", pid)
+        if not lab or lab["state"] != "READY" or pid not in self.project_locks:
+            return False
+        result = op["result"]
+        attached = {t["node_id"] for t in result["targets"] if t["status"] == "attached"}
+        try:
+            image = await self.project_dir(pid) / result["iso"]
+            if not await asyncio.to_thread(image.is_file):
+                return False
+            nodes = await self.api("GET", f"projects/{pid}/nodes")
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+        mounted = {n["node_id"] for n in nodes
+                   if (n.get("properties") or {}).get("cdrom_image") in (str(image), image.name)}
+        return bool(attached) and attached <= mounted
+
+    async def submit_iso(self, pid, node_id, ticket, key, admission):
         """Accept an ISO operation (CONTRACTS.md 4.7). One slot operation at a time: it reads a guest and changes nodes."""
         body = {"path": ticket.path, "targets": [str(t) for t in ticket.targets], "timeout": ticket.timeout}
         fingerprint = hashlib.sha256(json.dumps(["iso", pid, node_id, body], sort_keys=True).encode()).hexdigest()
@@ -629,6 +650,12 @@ class Lifecycle:
             if key and op["key"] == key:
                 if op["fingerprint"] != fingerprint:
                     raise HTTPException(409, {"code": "IDEMPOTENCY_KEY_CONFLICT", "message": "ISO key reused"})
+                if op["status"] == "SUCCEEDED" and not await self.iso_still_attached(op):
+                    raise HTTPException(409, {
+                        "code": "STALE_IDEMPOTENCY_KEY",
+                        "message": "ISO image is no longer attached as requested; use a new ISO key",
+                        **self.present(op, replayed=True, compact=True),
+                    })
                 return self.present(op, replayed=True, compact=True)
             if op["status"] == "RUNNING":
                 raise HTTPException(409, {"code": "OPERATION_IN_PROGRESS", "message": "Conflicting slot operation"})

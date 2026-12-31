@@ -117,9 +117,15 @@ def test_posix_directory_becomes_cdrom_of_targets(lab, tmp_path, projects_dir):
     second = wait(client, make(client, pid, nodes["SRC"], source, [nodes["W1"]], key="k2"))
     assert second["status"] == "SUCCEEDED"
     assert image.exists()  # W2 still has the first image in its drive
+    # W2 still uses the image, but the replay must not claim that W1 does too.
+    stale = make(client, pid, nodes["SRC"], source, [nodes["W1"], nodes["W2"]], key="k1")
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "STALE_IDEMPOTENCY_KEY"
     nodes["W2"]["properties"]["cdrom_image"] = ""
     third = wait(client, make(client, pid, nodes["SRC"], source, [nodes["W1"]], key="k3"))
     assert [p.name for p in (projects_dir / pid).glob("lab-iso-*.iso")] == [third["result"]["iso"]]
+    stale = make(client, pid, nodes["SRC"], source, [nodes["W1"]], key="k2")
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "STALE_IDEMPOTENCY_KEY"
+    assert Path(nodes["W1"]["properties"]["cdrom_image"]).name == third["result"]["iso"]
 
 
 @needs_xorriso
@@ -172,10 +178,17 @@ def test_target_failures_are_per_node(lab, tmp_path):
     nodes["W1"]["properties"].update(hdc_disk_image="blank.qcow2", hdc_disk_interface="ide")
     app.state.lifecycle.qga = Guest()
     ghost = {"node_id": str(uuid4())}
-    result = wait(client, make(client, pid, nodes["SRC"], source, [nodes["W1"], ghost, nodes["W2"]]))
+    targets = [nodes["W1"], ghost, nodes["W2"]]
+    result = wait(client, make(client, pid, nodes["SRC"], source, targets, key="partial"))
     assert result["status"] == "SUCCEEDED"
     assert [(t["status"], t.get("error")) for t in result["result"]["targets"]] == [
         ("failed", "ISO_DRIVE_BUSY"), ("failed", "NODE_NOT_FOUND"), ("attached", None)]
+    replay = make(client, pid, nodes["SRC"], source, targets, key="partial")
+    assert replay.status_code == 202 and replay.json()["replayed"]
+    # The drive still names the file, but the image itself is gone.
+    Path(nodes["W2"]["properties"]["cdrom_image"]).unlink()
+    stale = make(client, pid, nodes["SRC"], source, targets, key="partial")
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "STALE_IDEMPOTENCY_KEY"
     only_bad = wait(client, make(client, pid, nodes["SRC"], source, [nodes["W1"]]))
     assert only_bad["status"] == "FAILED" and only_bad["error"]["code"] == "ISO_ATTACH_FAILED"
 
