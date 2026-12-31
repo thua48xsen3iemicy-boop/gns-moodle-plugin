@@ -162,9 +162,16 @@ const openConsole = async(page, id) => {
         check('the picture of the RFB server is drawn (yellow colour bar)', !!drawn, JSON.stringify(drawn));
         check('the logo letters are drawn (white at 96,80)', near(await pixel(page, 96, 80), [250, 250, 250]));
         check('the blue bar is where it should be (260,30)', near(await pixel(page, 260, 30), [16, 16, 235]));
-        const size = await canvas.evaluate(c => ({w: c.width, h: c.height, cw: c.clientWidth, ch: c.clientHeight}));
-        check('remote screen is 320x200 and scaled up to the tile (scaleViewport)',
-            size.w === 320 && size.h === 200 && size.cw > 400 && Math.abs(size.cw / size.ch - 1.6) < 0.02, JSON.stringify(size));
+        // The panel height depends on the layout. Allow one CSS pixel for rounding on either axis.
+        const size = await canvas.evaluate(c => {
+            const tile = c.closest('.vncscreen');
+            return {w: c.width, h: c.height, cw: c.clientWidth, ch: c.clientHeight,
+                tileWidth: tile.clientWidth, tileHeight: tile.clientHeight};
+        });
+        const scale = Math.min(size.tileWidth / 320, size.tileHeight / 200);
+        check('remote screen is 320x200 and scaled up to fit the tile (scaleViewport)',
+            size.w === 320 && size.h === 200 && scale > 1
+            && Math.abs(size.cw - 320 * scale) <= 1 && Math.abs(size.ch - 200 * scale) <= 1, JSON.stringify(size));
         check('a note is not shown over a connected screen', await page.locator('.vncnote').isHidden());
         check('one ticket was used', (await page.evaluate(() => window.__stub.tickets)) === 1);
         await page.screenshot({path: path.join(SHOTS, '1-panel-connected.png')});
