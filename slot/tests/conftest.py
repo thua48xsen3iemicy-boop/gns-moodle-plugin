@@ -1,6 +1,8 @@
+import asyncio
+
 import pytest
 
-from test_slot import mock_server  # noqa: F401 - expose existing fixture across regression modules
+from test_slot import mock_server as mock_server
 
 
 @pytest.fixture(autouse=True)
@@ -34,3 +36,18 @@ def no_iou_import(tmp_path, monkeypatch):
 
     monkeypatch.delenv("SLOT_IOU_IMPORT", raising=False)
     monkeypatch.setattr(iol_nvram, "DEFAULT_IMPORT", str(tmp_path / "no-gns3" / "iou_import.py"))
+
+
+@pytest.fixture
+def release_provision(mock_server, monkeypatch):
+    """Hold deployment until the test has submitted all competing requests."""
+    from api.lifecycle import Lifecycle
+
+    client, _, _ = mock_server
+    ready = asyncio.Event()
+
+    async def hold(*args):
+        await ready.wait()
+
+    monkeypatch.setattr(Lifecycle, "provision", hold)
+    return lambda: client.portal.call(ready.set)

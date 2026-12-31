@@ -167,5 +167,5 @@ async def make_iso(request: Request, project_id: UUID, node_id: UUID, ticket: Is
     if node_id in ticket.targets:
         raise HTTPException(422, "The source node cannot be its own target")
     lifecycle = get_lifecycle(request)
-    return lifecycle.submit_iso(str(project_id), str(node_id), ticket,
-                                request.headers.get("Idempotency-Key"), request.state.admission)
+    return await lifecycle.submit_iso(str(project_id), str(node_id), ticket,
+                                      request.headers.get("Idempotency-Key"), request.state.admission)

@@ -292,23 +292,27 @@ async def bridge_vnc(websocket: WebSocket, reader, writer):
     except (OSError, RuntimeError, WebSocketDisconnect):
         pass
     finally:
-        # An AnyIO cancel scope can interrupt every await during teardown.
-        # Start TCP close synchronously and shield only bounded cleanup.
-        for task in tasks:
-            task.cancel()
-        writer.close()
-        with anyio.move_on_after(3, shield=True) as cleanup:
-            await asyncio.gather(*tasks, return_exceptions=True)
-            try:
-                await writer.wait_closed()
-            except OSError:
-                pass
-            try:
-                await websocket.close()
-            except (OSError, RuntimeError, WebSocketDisconnect):
-                pass
-        if cleanup.cancel_called:
-            writer.transport.abort()
+        await close_bridge(websocket, writer, tasks)
+
+
+async def close_bridge(websocket, writer, tasks):
+    # An AnyIO cancel scope can interrupt every await during teardown.
+    # Start TCP close synchronously and shield only bounded cleanup.
+    for task in tasks:
+        task.cancel()
+    writer.close()
+    with anyio.move_on_after(3, shield=True) as cleanup:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            await writer.wait_closed()
+        except OSError:
+            pass
+        try:
+            await websocket.close()
+        except (OSError, RuntimeError, WebSocketDisconnect):
+            pass
+    if cleanup.cancel_called:
+        writer.transport.abort()
 
 
 @router.websocket("/v1/console/{project_id}/{node_id}")
@@ -408,30 +412,16 @@ async def console_ws(websocket: WebSocket, project_id: UUID, node_id: UUID):
     try:
         await send_history(websocket, past, terminal_control)
         tasks = [asyncio.create_task(to_browser()), asyncio.create_task(to_telnet())]
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for t in pending:
-            t.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for t in done:
             t.result()
     except (OSError, RuntimeError, WebSocketDisconnect):
         pass
     finally:
-        for t in tasks:
-            t.cancel()  # also when the handler itself is cancelled
-        await asyncio.gather(*tasks, return_exceptions=True)
         history.closed(hkey, me)
         if sizes is not None:
             sizes.closed(str(node_id))
-        writer.close()
-        try:
-            await writer.wait_closed()
-        except OSError:
-            pass
-        try:
-            await websocket.close()
-        except RuntimeError:
-            pass
+        await close_bridge(websocket, writer, tasks)
 
 
 async def line_console(websocket: WebSocket, pid, node_id, line, node):

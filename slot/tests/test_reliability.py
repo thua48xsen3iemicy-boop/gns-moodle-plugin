@@ -217,11 +217,7 @@ def test_sqlite_failure_releases_new_project_lock(tmp_path, monkeypatch):
     asyncio.run(scenario())
 
 
-def test_explicit_running_replay_and_conflicting_transition(mock_server, monkeypatch):
-    async def slow(*args):
-        await asyncio.sleep(0.1)
-
-    monkeypatch.setattr(Lifecycle, "provision", slow)
+def test_explicit_running_replay_and_conflicting_transition(mock_server, release_provision):
     client, _, _ = mock_server
     data = payload()
     headers = {**HEADERS, "Idempotency-Key": "running-key"}
@@ -236,6 +232,7 @@ def test_explicit_running_replay_and_conflicting_transition(mock_server, monkeyp
     changed = {**data, "name": "different"}
     conflict = client.post("/v1/labs/deploy", json=changed, headers=headers)
     assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+    release_provision()
     assert wait(client, first)["status"] == "SUCCEEDED"
 
 
